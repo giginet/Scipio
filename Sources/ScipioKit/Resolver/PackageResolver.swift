@@ -254,8 +254,23 @@ actor PackageResolver {
         in manifest: Manifest
     ) async throws -> ResolvedProduct? {
         let packageName = packageName ?? productName
+        let packageIdentity = manifest.dependencies.compactMap { dependency -> String? in
+            switch dependency {
+            case .fileSystem(let dependency):
+                dependency.nameForTargetDependencyResolutionOnly == packageName ? dependency.identity : nil
+            case .sourceControl(let dependency):
+                dependency.nameForTargetDependencyResolutionOnly == packageName ? dependency.identity : nil
+            case .registry:
+                nil
+            }
+        }.first
+        let dependencyPackage = if let packageIdentity {
+            dependencyPackagesByID[packageIdentity]
+        } else {
+            resolveDependencyPackage(packageName)
+        }
 
-        guard let dependencyPackage = resolveDependencyPackage(packageName) else {
+        guard let dependencyPackage else {
             return nil
         }
 
