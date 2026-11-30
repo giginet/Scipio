@@ -18,8 +18,9 @@ struct MacroCacheTests {
             name: "GenerateSources", targetType: "plugin", packageID: generatorPackageID, dependencies: [.module(tool, conditions: [])]
         )
         let product = try ResolvedGraphFixtures.resolvedProduct(name: "ImplementationGenerator", modules: [plugin], packageID: generatorPackageID)
-        var macro = try ResolvedGraphFixtures.resolvedModule(name: "Macro", targetType: "macro")
-        macro.pluginDependencies = [.product(product, conditions: []), .module(plugin, conditions: [])]
+        let macro = try ResolvedGraphFixtures.resolvedModule(
+            name: "Macro", targetType: "macro", pluginDependencies: [.product(product, conditions: []), .module(plugin, conditions: [])]
+        )
         let package = try ResolvedGraphFixtures.package(targets: [macro], pinState: .sourceControl(revision: "macro"))
         let generator = try ResolvedGraphFixtures.package(
             identity: "generator", targets: [tool], products: [product], pinState: .sourceControl(revision: "generator-1")

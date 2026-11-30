@@ -21,8 +21,9 @@ struct ResolvedPackagesSnapshotTests {
             name: "BuildPlugin", targetType: "plugin", dependencies: [.module(tool, conditions: [])]
         )
         let product = try ResolvedGraphFixtures.resolvedProduct(name: "GenerateSources", modules: [plugin])
-        var macro = try ResolvedGraphFixtures.resolvedModule(name: "Macro", targetType: "macro")
-        macro.pluginDependencies = [.product(product, conditions: []), .module(plugin, conditions: [])]
+        let macro = try ResolvedGraphFixtures.resolvedModule(
+            name: "Macro", targetType: "macro", pluginDependencies: [.product(product, conditions: []), .module(plugin, conditions: [])]
+        )
         let package = try ResolvedGraphFixtures.package(targets: [macro], products: [product])
         var snapshot = ResolvedPackagesSnapshot(resolvedPackages: [package])
         let encoded = try jsonEncoder.encode(snapshot)

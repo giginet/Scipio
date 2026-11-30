@@ -119,7 +119,7 @@ public struct ResolvedModule: Hashable, Sendable, Codable {
     public var dependencies: [Dependency]
 
     /// Build tool plugins used to generate this module's sources.
-    public var pluginDependencies: [Dependency]
+    public let pluginDependencies: [Dependency]
 
     /// URL to the local package directory containing this module.
     public var localPackageURL: URL

@@ -71,14 +71,16 @@ enum ResolvedGraphFixtures {
         targetType: String = "regular",
         packageID: PackageID? = nil,
         dependencies: [ResolvedModule.Dependency] = [],
-        resolvedModuleType: ResolvedModuleType = .swift
+        resolvedModuleType: ResolvedModuleType = .swift,
+        pluginDependencies: [ResolvedModule.Dependency] = []
     ) throws -> ResolvedModule {
         ResolvedModule(
             underlying: try target(name: name, type: targetType),
             dependencies: dependencies,
             localPackageURL: URL(filePath: "/tmp/example-package"),
             packageID: packageID ?? Self.packageID(),
-            resolvedModuleType: resolvedModuleType
+            resolvedModuleType: resolvedModuleType,
+            pluginDependencies: pluginDependencies
         )
     }
 
