@@ -100,13 +100,13 @@ struct MacroBuildPlanTests {
     }
 
     @Test(arguments: [
-        (SDK.macOS, "macos"), (SDK.macCatalyst, "maccatalyst"),
-        (SDK.iOS, "ios"), (SDK.iOSSimulator, "ios"),
-        (SDK.tvOS, "tvos"), (SDK.tvOSSimulator, "tvos"),
-        (SDK.watchOS, "watchos"), (SDK.watchOSSimulator, "watchos"),
-        (SDK.visionOS, "visionos"), (SDK.visionOSSimulator, "visionos"),
-    ], [false, true])
-    func conditionalMacrosMatchDestination(destination: (sdk: SDK, platform: String), usesProduct: Bool) throws {
+        ([.macOS], "macos"), ([.macCatalyst], "maccatalyst"),
+        ([.iOS], "ios"), ([.iOSSimulator], "ios"), ([.iOS, .iOSSimulator], "ios"),
+        ([.tvOS], "tvos"), ([.tvOSSimulator], "tvos"), ([.tvOS, .tvOSSimulator], "tvos"),
+        ([.watchOS], "watchos"), ([.watchOSSimulator], "watchos"), ([.watchOS, .watchOSSimulator], "watchos"),
+        ([.visionOS], "visionos"), ([.visionOSSimulator], "visionos"), ([.visionOS, .visionOSSimulator], "visionos"),
+    ] as [(sdks: Set<SDK>, platform: String)], [false, true])
+    func conditionalMacrosMatchDestination(destination: (sdks: Set<SDK>, platform: String), usesProduct: Bool) throws {
         let selected = try ResolvedGraphFixtures.resolvedModule(name: "SelectedPlugin", targetType: "macro")
         let linuxOnly = try ResolvedGraphFixtures.resolvedModule(name: "LinuxOnlyPlugin", targetType: "macro")
         let other = try ResolvedGraphFixtures.resolvedModule(name: "OtherPlugin", targetType: "macro")
@@ -131,7 +131,7 @@ struct MacroBuildPlanTests {
             Set([BuildProduct(package: package, target: library)]), id: \.target.name, childIDs: { _ in [] }
         )
 
-        let plan = try MacroBuildPlan(graph: graph, buildOptions: makeBuildOptions(sdks: [destination.sdk]))
+        let plan = try MacroBuildPlan(graph: graph, buildOptions: makeBuildOptions(sdks: destination.sdks))
 
         #expect(plan.modules.map(\.name) == ["AlwaysPlugin", "SelectedPlugin"])
         #expect(plan.targetDependencies == ["Library": ["AlwaysPlugin", "SelectedPlugin"]])
@@ -149,7 +149,7 @@ struct MacroBuildPlanTests {
         let graph = try DependencyGraph.resolve(
             Set([BuildProduct(package: package, target: library)]), id: \.target.name, childIDs: { _ in [] }
         )
-        let options = makeBuildOptions(configuration: configuration)
+        let options = makeBuildOptions(sdks: [.iOS, .iOSSimulator], configuration: configuration)
 
         let plan = try MacroBuildPlan(
             graph: graph, buildOptions: usesOverride ? makeBuildOptions(sdks: [.macOS]) : options,
@@ -178,7 +178,9 @@ struct MacroBuildPlanTests {
             Set([BuildProduct(package: package, target: library)]), id: \.target.name, childIDs: { _ in [] }
         )
 
-        let plan = try MacroBuildPlan(graph: graph, buildOptions: makeBuildOptions(configuration: configuration))
+        let plan = try MacroBuildPlan(
+            graph: graph, buildOptions: makeBuildOptions(sdks: [.iOS, .iOSSimulator], configuration: configuration)
+        )
 
         #expect(plan.hostOnlyDependencies["Library"] == (configuration == .release ? [.target("Plugin")] : [.target("Plugin"), .target("Shared")]))
     }
@@ -187,21 +189,23 @@ struct MacroBuildPlanTests {
     func conditionalMacrosCoverAllRequestedDestinations() throws {
         let ios = try ResolvedGraphFixtures.resolvedModule(name: "IOSPlugin", targetType: "macro")
         let macos = try ResolvedGraphFixtures.resolvedModule(name: "MacPlugin", targetType: "macro")
+        let catalyst = try ResolvedGraphFixtures.resolvedModule(name: "CatalystPlugin", targetType: "macro")
         let impossible = try ResolvedGraphFixtures.resolvedModule(name: "ImpossiblePlugin", targetType: "macro")
         let library = try ResolvedGraphFixtures.resolvedModule(name: "Library", dependencies: [
             .module(ios, conditions: [.init(platformNames: ["ios"])]),
             .module(macos, conditions: [.init(platformNames: ["macos"])]),
+            .module(catalyst, conditions: [.init(platformNames: ["maccatalyst"])]),
             .module(impossible, conditions: [.init(platformNames: ["ios"]), .init(platformNames: ["macos"])]),
         ])
-        let package = try ResolvedGraphFixtures.package(targets: [library, ios, macos, impossible])
+        let package = try ResolvedGraphFixtures.package(targets: [library, ios, macos, catalyst, impossible])
         let graph = try DependencyGraph.resolve(
             Set([BuildProduct(package: package, target: library)]), id: \.target.name, childIDs: { _ in [] }
         )
 
-        let plan = try MacroBuildPlan(graph: graph, buildOptions: makeBuildOptions(sdks: [.iOS, .macOS]))
+        let plan = try MacroBuildPlan(graph: graph, buildOptions: makeBuildOptions(sdks: [.iOS, .iOSSimulator, .macOS, .macCatalyst]))
 
-        #expect(plan.modules.map(\.name) == ["IOSPlugin", "MacPlugin"])
-        #expect(plan.targetDependencies == ["Library": ["IOSPlugin", "MacPlugin"]])
+        #expect(plan.modules.map(\.name) == ["CatalystPlugin", "IOSPlugin", "MacPlugin"])
+        #expect(plan.targetDependencies == ["Library": ["CatalystPlugin", "IOSPlugin", "MacPlugin"]])
     }
 
     @Test(arguments: [false, true], [false, true])

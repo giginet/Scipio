@@ -20,8 +20,9 @@ struct MacroBuildPlan {
             let target = node.value.target
             let options = buildOptionsMatrix[target.name] ?? buildOptions
             let macroDependencies = Self.macroDependencies(for: target)
-            let macros = options.sdks.flatMap { sdk in
-                Self.macroDependencies(for: target, sdk: sdk, configuration: options.buildConfiguration)
+            let platforms = Set(options.sdks.map(Self.platformName))
+            let macros = platforms.flatMap { platform in
+                Self.macroDependencies(for: target, platform: platform, configuration: options.buildConfiguration)
                     .flatMap(\.modules).filter { $0.underlying.type == .macro }
             }
             for macro in macros {
@@ -53,7 +54,7 @@ struct MacroBuildPlan {
     }
 
     private static func macroDependencies(
-        for target: ResolvedModule, sdk: SDK? = nil, configuration: BuildConfiguration = .debug
+        for target: ResolvedModule, platform: String? = nil, configuration: BuildConfiguration = .debug
     ) -> [ResolvedModule.Dependency] {
         var pending = target.dependencies
         var index = 0
@@ -62,7 +63,7 @@ struct MacroBuildPlan {
         while index < pending.count {
             let dependency = pending[index]
             index += 1
-            if let sdk, !isEnabled(dependency, sdk: sdk, configuration: configuration) { continue }
+            if let platform, !isEnabled(dependency, platform: platform, configuration: configuration) { continue }
             if dependency.modules.contains(where: { $0.underlying.type == .macro }) {
                 macros.append(dependency)
             }
@@ -80,9 +81,10 @@ struct MacroBuildPlan {
         let hostReferences = dependencyReferences(for: targets.flatMap { macroDependencies(for: $0) })
         let runtimeReferences = targets.reduce(into: Set(targets.map { PIFDependency.target($0.name) })) { references, target in
             let options = buildOptionsMatrix[target.name] ?? buildOptions
-            for sdk in options.sdks {
+            let platforms = Set(options.sdks.map(Self.platformName))
+            for platform in platforms {
                 references.formUnion(dependencyReferences(
-                    for: target.dependencies, sdk: sdk, configuration: options.buildConfiguration, excluding: [target]
+                    for: target.dependencies, platform: platform, configuration: options.buildConfiguration, excluding: [target]
                 ))
             }
         }
@@ -90,13 +92,13 @@ struct MacroBuildPlan {
     }
 
     private static func dependencyReferences(
-        for dependencies: [ResolvedModule.Dependency], sdk: SDK? = nil, configuration: BuildConfiguration = .debug,
+        for dependencies: [ResolvedModule.Dependency], platform: String? = nil, configuration: BuildConfiguration = .debug,
         excluding modules: Set<ResolvedModule> = []
     ) -> Set<PIFDependency> {
         var visited = modules
         func collect(_ dependency: ResolvedModule.Dependency, into references: inout Set<PIFDependency>) {
-            if let sdk, !isEnabled(dependency, sdk: sdk, configuration: configuration) { return }
-            let modules = dependency.modules.filter { sdk == nil || $0.underlying.type != .macro }
+            if let platform, !isEnabled(dependency, platform: platform, configuration: configuration) { return }
+            let modules = dependency.modules.filter { platform == nil || $0.underlying.type != .macro }
             guard !modules.isEmpty else { return }
             if let product = dependency.product {
                 references.insert(.product(product.name))
@@ -113,12 +115,12 @@ struct MacroBuildPlan {
         }
     }
 
-    private static func isEnabled(_ dependency: ResolvedModule.Dependency, sdk: SDK, configuration: BuildConfiguration) -> Bool {
+    private static func isEnabled(_ dependency: ResolvedModule.Dependency, platform: String, configuration: BuildConfiguration) -> Bool {
         let conditions = switch dependency {
         case .module(_, let conditions), .product(_, let conditions): conditions
         }
         return conditions.allSatisfy { condition in
-            let matchesPlatform = condition.platformNames.isEmpty || condition.platformNames.contains(platformName(for: sdk))
+            let matchesPlatform = condition.platformNames.isEmpty || condition.platformNames.contains(platform)
             return matchesPlatform && (condition.config == nil || condition.config == configuration.rawValue)
         }
     }
