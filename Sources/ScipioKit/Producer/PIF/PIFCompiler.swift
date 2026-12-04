@@ -35,19 +35,6 @@ struct PIFCompiler: Compiler {
         self.buildParametersGenerator = .init(buildOptions: buildOptions, fileSystem: fileSystem, executor: executor)
     }
 
-    private func fetchDefaultToolchainBinPath() async throws -> URL {
-        let result = try await executor.execute("/usr/bin/xcrun", "xcode-select", "-p")
-        let rawString = try result.unwrapOutput().trimmingCharacters(in: .whitespacesAndNewlines)
-        let developerDirPath = URL(filePath: rawString)
-        return developerDirPath.appending(components: "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin")
-    }
-
-    private func makeToolchain(for sdk: SDK) async throws -> UserToolchain {
-        let toolchainDirPath = try await fetchDefaultToolchainBinPath()
-        let toolchainGenerator = ToolchainGenerator(toolchainDirPath: toolchainDirPath)
-        return try await toolchainGenerator.makeToolChain(sdk: sdk)
-    }
-
     func createXCFramework(buildProduct: BuildProduct, outputDirectory: URL, overwrite: Bool) async throws {
         let sdks = buildOptions.sdks
         let sdkNames = sdks.map(\.displayName).joined(separator: ", ")
@@ -75,7 +62,7 @@ struct PIFCompiler: Compiler {
         let debugSymbolStripper = DWARFSymbolStripper(executor: executor)
 
         for sdk in sdks {
-            let toolchain = try await makeToolchain(for: sdk)
+            let toolchain = try await ToolchainGenerator(executor: executor).resolve(for: sdk)
             let buildParameters = await buildParametersGenerator.generate(from: buildOptions, toolchain: toolchain)
 
             let generator = try PIFGenerator(
