@@ -295,6 +295,13 @@ struct FrameworkProducer {
         var result = TargetBuildResult()
         let localStorages = cachePolicies.storages(for: .consumer).compactMap { $0 as? LocalDiskCacheStorage }
         let localProducers = cachePolicies.storages(for: .producer).filter { $0 is LocalDiskCacheStorage }
+        let pifInputCache = PIFBuildInputCache(
+            descriptionPackage: descriptionPackage,
+            buildOptionsMatrix: buildOptionsMatrix,
+            macroContext: macroContext,
+            fileSystem: fileSystem
+        )
+        defer { pifInputCache.removeGeneratedFiles() }
 
         await withTaskGroup(of: Void.self) { copies in
             var pendingCopies = 0
@@ -308,9 +315,7 @@ struct FrameworkProducer {
                     if let sourceStorage {
                         result.restoredSetsToSourceStorage[[buildTarget]] = sourceStorage
                     } else {
-                        try await buildXCFrameworks(
-                            buildTarget, outputDir: outputDir, buildOptionsMatrix: buildOptionsMatrix
-                        )
+                        try await buildXCFrameworks(buildTarget, pifInputCache: pifInputCache)
                         result.builtTargets.append(buildTarget)
                         if !localProducers.isEmpty {
                             if pendingCopies == CacheSystem.defaultParallelNumber {
@@ -335,8 +340,7 @@ struct FrameworkProducer {
     @discardableResult
     private func buildXCFrameworks(
         _ target: CacheSystem.CacheTarget,
-        outputDir: URL,
-        buildOptionsMatrix: [String: BuildOptions]
+        pifInputCache: PIFBuildInputCache
     ) async throws -> Set<CacheSystem.CacheTarget> {
         let product = target.buildProduct
         let buildOptions = target.buildOptions
@@ -346,9 +350,7 @@ struct FrameworkProducer {
             let compiler = PIFCompiler(
                 descriptionPackage: descriptionPackage,
                 buildOptions: buildOptions,
-                buildOptionsMatrix: buildOptionsMatrix,
-                macroPlan: macroContext?.plan,
-                macroPlugins: macroContext?.plugins ?? [:],
+                inputCache: pifInputCache,
                 keepPublicHeadersStructure: { [baseBuildOptions, buildOptionsMatrix] targetName in
                     (buildOptionsMatrix[targetName] ?? baseBuildOptions).keepPublicHeadersStructure
                 }

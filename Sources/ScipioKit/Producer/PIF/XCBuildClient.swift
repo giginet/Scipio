@@ -56,11 +56,10 @@ struct XCBuildClient {
 
     func buildFramework(
         sdk: SDK,
+        xcbuildPath: URL,
         pifPath: URL,
         buildParametersPath: URL
     ) async throws -> URL {
-        let xcbuildPath = try await Self.resolveBuildToolPath(fileSystem: fileSystem, executor: executor)
-
         let executor = XCBuildExecutor(xcbuildPath: xcbuildPath)
         try await executor.build(
             pifPath: pifPath,
@@ -116,9 +115,15 @@ struct XCBuildClient {
     func createXCFramework(
         sdks: Set<SDK>,
         debugSymbols: [SDK: [URL]]?,
-        outputPath: URL
+        outputPath: URL,
+        xcbuildPath: URL? = nil
     ) async throws {
-        let xcbuildPath = try await Self.resolveBuildToolPath(fileSystem: fileSystem, executor: executor)
+        let executable: URL
+        if let xcbuildPath {
+            executable = xcbuildPath
+        } else {
+            executable = try await Self.resolveBuildToolPath(fileSystem: fileSystem, executor: executor)
+        }
 
         let additionalArguments = try buildCreateXCFrameworkArguments(
             sdks: sdks,
@@ -127,7 +132,7 @@ struct XCBuildClient {
         )
 
         let arguments: [String] = [
-            xcbuildPath.path(percentEncoded: false),
+            executable.path(percentEncoded: false),
             "createXCFramework",
         ]
         + additionalArguments
