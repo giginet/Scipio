@@ -8,44 +8,22 @@ struct PIFCompiler: Compiler {
     private let keepPublicHeadersStructure: @Sendable (_ targetName: String) -> Bool
     private let fileSystem: any FileSystem
     private let executor: any Executor
-    private let buildOptionsMatrix: [String: BuildOptions]
-    private let macroPlan: MacroBuildPlan?
-    private let macroPlugins: [String: MacroPlugin]
-
-    private let buildParametersGenerator: BuildParametersGenerator
+    private let inputCache: PIFBuildInputCache
 
     init(
         descriptionPackage: DescriptionPackage,
         buildOptions: BuildOptions,
-        buildOptionsMatrix: [String: BuildOptions],
-        macroPlan: MacroBuildPlan? = nil,
-        macroPlugins: [String: MacroPlugin] = [:],
+        inputCache: PIFBuildInputCache,
         keepPublicHeadersStructure: @escaping @Sendable (_ targetName: String) -> Bool,
         fileSystem: any FileSystem = LocalFileSystem.default,
         executor: any Executor = ProcessExecutor()
     ) {
         self.descriptionPackage = descriptionPackage
         self.buildOptions = buildOptions
-        self.buildOptionsMatrix = buildOptionsMatrix
-        self.macroPlan = macroPlan
-        self.macroPlugins = macroPlugins
+        self.inputCache = inputCache
         self.keepPublicHeadersStructure = keepPublicHeadersStructure
         self.fileSystem = fileSystem
         self.executor = executor
-        self.buildParametersGenerator = .init(buildOptions: buildOptions, fileSystem: fileSystem, executor: executor)
-    }
-
-    private func fetchDefaultToolchainBinPath() async throws -> URL {
-        let result = try await executor.execute("/usr/bin/xcrun", "xcode-select", "-p")
-        let rawString = try result.unwrapOutput().trimmingCharacters(in: .whitespacesAndNewlines)
-        let developerDirPath = URL(filePath: rawString)
-        return developerDirPath.appending(components: "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin")
-    }
-
-    private func makeToolchain(for sdk: SDK) async throws -> UserToolchain {
-        let toolchainDirPath = try await fetchDefaultToolchainBinPath()
-        let toolchainGenerator = ToolchainGenerator(toolchainDirPath: toolchainDirPath)
-        return try await toolchainGenerator.makeToolChain(sdk: sdk)
     }
 
     func createXCFramework(buildProduct: BuildProduct, outputDirectory: URL, overwrite: Bool) async throws {
@@ -75,31 +53,15 @@ struct PIFCompiler: Compiler {
         let debugSymbolStripper = DWARFSymbolStripper(executor: executor)
 
         for sdk in sdks {
-            let toolchain = try await makeToolchain(for: sdk)
-            let buildParameters = await buildParametersGenerator.generate(from: buildOptions, toolchain: toolchain)
-
-            let generator = try PIFGenerator(
-                packageName: descriptionPackage.name,
-                packageLocator: descriptionPackage,
-                allModules: descriptionPackage.graph.allModules,
-                toolchainLibDirectory: buildParameters.toolchain.toolchainLibDir,
-                buildOptions: buildOptions,
-                buildOptionsMatrix: buildOptionsMatrix,
-                macroPlan: macroPlan,
-                macroPlugins: macroPlugins
-            )
-            let pifPath = try await generator.generateJSON(for: sdk)
-            let buildParametersPath = try buildParametersGenerator.generate(
-                for: sdk,
-                buildParameters: buildParameters,
-                destinationDir: descriptionPackage.workspaceDirectory
-            )
+            let inputs = try await inputCache.inputs(for: sdk, buildOptions: buildOptions)
 
             do {
+                let xcbuildPath = try await inputCache.buildToolPath()
                 let frameworkBundlePath = try await xcBuildClient.buildFramework(
                     sdk: sdk,
-                    pifPath: pifPath,
-                    buildParametersPath: buildParametersPath
+                    xcbuildPath: xcbuildPath,
+                    pifPath: inputs.pifPath,
+                    buildParametersPath: inputs.buildParametersPath
                 )
 
                 if buildOptions.stripStaticDWARFSymbols && buildOptions.frameworkType == .static {
@@ -136,7 +98,8 @@ struct PIFCompiler: Compiler {
         try await xcBuildClient.createXCFramework(
             sdks: Set(buildOptions.sdks),
             debugSymbols: debugSymbolPaths,
-            outputPath: outputXCFrameworkPath
+            outputPath: outputXCFrameworkPath,
+            xcbuildPath: inputCache.buildToolPath()
         )
     }
 }

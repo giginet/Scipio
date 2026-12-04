@@ -1,21 +1,13 @@
 import Foundation
 
 struct ToolchainGenerator {
-    private let toolchainDirPath: URL
-    private let environment: [String: String]?
     private let executor: any Executor
 
-    init(
-        toolchainDirPath: URL,
-        environment: [String: String]? = nil,
-        executor: any Executor = ProcessExecutor()
-    ) {
-        self.toolchainDirPath = toolchainDirPath
-        self.environment = environment
+    init(executor: some Executor) {
         self.executor = executor
     }
 
-    func makeToolChain(sdk: SDK) async throws -> UserToolchain {
+    func resolve(for sdk: SDK) async throws -> UserToolchain {
         let sdkPathString = try await executor.execute(
             "/usr/bin/xcrun",
             "--sdk",
@@ -85,7 +77,7 @@ extension ToolchainGenerator {
     /// This implementation is based on the original SwiftPM
     /// https://github.com/swiftlang/swift-package-manager/blob/release/6.0/Sources/PackageModel/SwiftSDKs/SwiftSDK.swift#L592-L595
     /// Returns `macosx` sdk platform framework path.
-    fileprivate func resolveSDKPlatformFrameworkPaths() async throws -> (frameworkPath: URL, libPath: URL) {
+    private func resolveSDKPlatformFrameworkPaths() async throws -> (frameworkPath: URL, libPath: URL) {
         let platformPath = try await executor.execute(
             "/usr/bin/xcrun",
             "--sdk",
@@ -112,7 +104,7 @@ extension ToolchainGenerator {
         return (frameworkPath, libPath)
     }
 
-    enum Error: LocalizedError {
+    private enum Error: LocalizedError {
         case couldNotDetermineSDKPlatformPath
 
         var errorDescription: String? {
