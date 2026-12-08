@@ -54,7 +54,7 @@ struct PIFGenerator {
         return try PIFManipulator(jsonData: data)
     }
 
-    func generateJSON(for sdk: SDK) async throws -> Foundation.URL {
+    func generateJSON(for sdk: SDK, destinationDir: Foundation.URL) async throws -> Foundation.URL {
         let manipulator = try await buildPIFManipulator()
         manipulator.removeHostMacroDependencies(
             macroPlan?.hostOnlyDependencies ?? [:], productDependencies: macroPlan?.hostOnlyProductDependencies ?? [:]
@@ -66,8 +66,7 @@ struct PIFGenerator {
 
         let newJSONData = try manipulator.dump()
 
-        let path = packageLocator.workspaceDirectory
-            .appending(component: "manifest-\(packageName)-\(sdk.settingValue).pif")
+        let path = destinationDir.appending(component: "manifest-\(packageName)-\(sdk.settingValue).pif")
         try fileSystem.writeFileContents(path, data: newJSONData)
         return path
     }

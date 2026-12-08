@@ -2,16 +2,10 @@ import Foundation
 import ScipioKitCore
 
 struct XCBuildClient {
-    enum Error: LocalizedError {
+    private enum Error: LocalizedError {
         case xcbuildNotFound
 
-        var errorDescription: String? {
-            switch self {
-            case .xcbuildNotFound:
-                return "xcbuild not found"
-
-            }
-        }
+        var errorDescription: String? { "xcbuild not found" }
     }
 
     private let buildOptions: BuildOptions
@@ -40,34 +34,19 @@ struct XCBuildClient {
         self.headerIncludeRewriter = headerIncludeRewriter
     }
 
-    private func fetchXCBuildPath() async throws -> URL {
-        let developerDirPath = try await fetchDeveloperDirPath()
-
-        let xcBuildPathCandidates = [
+    static func resolveBuildToolPath(fileSystem: some FileSystem, executor: some Executor) async throws -> URL {
+        let result = try await executor.execute("/usr/bin/xcrun", "xcode-select", "-p")
+        let output = try result.unwrapOutput().trimmingCharacters(in: .whitespacesAndNewlines)
+        let developerDirectory = URL(filePath: output)
+        let candidates = [
             "../SharedFrameworks/XCBuild.framework/Versions/A/Support/xcbuild", // < Xcode 16.3
             "../SharedFrameworks/SwiftBuild.framework/Versions/A/Support/swbuild", // >= Xcode 16.3
         ]
-
-        let foundXCBuildPath = xcBuildPathCandidates.map { relativePath in
-            developerDirPath.appending(path: relativePath).standardizedFileURL
-        }.first { [fileSystem] path in
-            fileSystem.exists(path)
-        }
-        guard let foundXCBuildPath else {
+        let paths = candidates.map { developerDirectory.appending(path: $0).standardizedFileURL }
+        guard let path = paths.first(where: { fileSystem.exists($0) }) else {
             throw Error.xcbuildNotFound
         }
-
-        return foundXCBuildPath
-    }
-
-    private func fetchDeveloperDirPath() async throws -> URL {
-        let result = try await executor.execute(
-            "/usr/bin/xcrun",
-            "xcode-select",
-            "-p"
-        )
-        let output = try result.unwrapOutput().trimmingCharacters(in: .whitespacesAndNewlines)
-        return URL(filePath: output)
+        return path
     }
 
     private var productTargetName: String {
@@ -77,11 +56,10 @@ struct XCBuildClient {
 
     func buildFramework(
         sdk: SDK,
+        xcbuildPath: URL,
         pifPath: URL,
         buildParametersPath: URL
     ) async throws -> URL {
-        let xcbuildPath = try await fetchXCBuildPath()
-
         let executor = XCBuildExecutor(xcbuildPath: xcbuildPath)
         try await executor.build(
             pifPath: pifPath,
@@ -137,9 +115,15 @@ struct XCBuildClient {
     func createXCFramework(
         sdks: Set<SDK>,
         debugSymbols: [SDK: [URL]]?,
-        outputPath: URL
+        outputPath: URL,
+        xcbuildPath: URL? = nil
     ) async throws {
-        let xcbuildPath = try await fetchXCBuildPath()
+        let executable: URL
+        if let xcbuildPath {
+            executable = xcbuildPath
+        } else {
+            executable = try await Self.resolveBuildToolPath(fileSystem: fileSystem, executor: executor)
+        }
 
         let additionalArguments = try buildCreateXCFrameworkArguments(
             sdks: sdks,
@@ -148,7 +132,7 @@ struct XCBuildClient {
         )
 
         let arguments: [String] = [
-            xcbuildPath.path(percentEncoded: false),
+            executable.path(percentEncoded: false),
             "createXCFramework",
         ]
         + additionalArguments
