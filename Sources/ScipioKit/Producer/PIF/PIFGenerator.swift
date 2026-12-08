@@ -149,15 +149,11 @@ struct PIFGenerator {
                 break
             }
 
-            let moduleDependenciesPerPlatforms = categorizeModuleDependenciesByPlatform(
-                resolvedTarget.recursiveFrameworkLinkableDependencies()
+            let flagsByPlatform = FrameworkLinkerFlags.groupedByPlatformFilter(
+                for: resolvedTarget.recursiveFrameworkLinkableDependencies()
             )
 
-            for (platforms, dependencies) in moduleDependenciesPerPlatforms {
-                let flags = dependencies.flatMap {
-                    ["-framework", $0.c99name]
-                }
-
+            for (platforms, flags) in flagsByPlatform {
                 if let platforms {
                     configuration.buildSettings["OTHER_LDFLAGS", for: platforms].append(flags)
                 } else {
@@ -183,34 +179,6 @@ struct PIFGenerator {
         if case .string(let moduleMapFileContents) = configuration.buildSettings["MODULEMAP_FILE_CONTENTS"],
             moduleMapFileContents.contains("\(target.name)-Swift.h") {
             resolveModuleMapPath(of: target, configuration: &configuration, sdk: sdk)
-        }
-    }
-
-    private func categorizeModuleDependenciesByPlatform(
-        _ dependencies: [ResolvedModule.Dependency]
-    ) -> [[PIFKit.Platform]?: [ResolvedModule]] {
-        dependencies.reduce(into: [:]) { partialResult, dependency in
-            guard case .module(let module, let conditions) = dependency else {
-                return
-            }
-            if conditions.isEmpty {
-                partialResult[nil, default: []].append(module)
-                return
-            }
-            for condition in conditions {
-                let platforms = condition.platformNames.compactMap {
-                    PIFKit.Platform(rawValue: $0)
-                }
-                partialResult[platforms, default: []].append(module)
-
-                if condition.config != nil {
-                    // FIXME: Handle config condition
-                }
-
-                if condition.traits != nil {
-                    // FIXME: Handle trait condition
-                }
-            }
         }
     }
 
