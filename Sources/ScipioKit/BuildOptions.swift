@@ -138,6 +138,17 @@ public enum SDK: String, Codable, Hashable, Sendable {
         }
     }
 
+    var platformName: String {
+        switch self {
+        case .macOS: "macos"
+        case .macCatalyst: "maccatalyst"
+        case .iOS, .iOSSimulator: "ios"
+        case .tvOS, .tvOSSimulator: "tvos"
+        case .watchOS, .watchOSSimulator: "watchos"
+        case .visionOS, .visionOSSimulator: "visionos"
+        }
+    }
+
     var displayName: String {
         switch self {
         case .macOS:

@@ -20,7 +20,7 @@ struct MacroBuildPlan {
             let target = node.value.target
             let options = buildOptionsMatrix[target.name] ?? buildOptions
             let macroDependencies = Self.macroDependencies(for: target)
-            let platforms = Set(options.sdks.map(Self.platformName))
+            let platforms = Set(options.sdks.map(\.platformName))
             let macros = platforms.flatMap { platform in
                 Self.macroDependencies(for: target, platform: platform, configuration: options.buildConfiguration)
                     .flatMap(\.modules).filter { $0.underlying.type == .macro }
@@ -81,7 +81,7 @@ struct MacroBuildPlan {
         let hostReferences = dependencyReferences(for: targets.flatMap { macroDependencies(for: $0) })
         let runtimeReferences = targets.reduce(into: Set(targets.map { PIFDependency.target($0.name) })) { references, target in
             let options = buildOptionsMatrix[target.name] ?? buildOptions
-            let platforms = Set(options.sdks.map(Self.platformName))
+            let platforms = Set(options.sdks.map(\.platformName))
             for platform in platforms {
                 references.formUnion(dependencyReferences(
                     for: target.dependencies, platform: platform, configuration: options.buildConfiguration, excluding: [target]
@@ -116,23 +116,8 @@ struct MacroBuildPlan {
     }
 
     private static func isEnabled(_ dependency: ResolvedModule.Dependency, platform: String, configuration: BuildConfiguration) -> Bool {
-        let conditions = switch dependency {
-        case .module(_, let conditions), .product(_, let conditions): conditions
-        }
-        return conditions.allSatisfy { condition in
-            let matchesPlatform = condition.platformNames.isEmpty || condition.platformNames.contains(platform)
-            return matchesPlatform && (condition.config == nil || condition.config == configuration.rawValue)
-        }
-    }
-
-    private static func platformName(for sdk: SDK) -> String {
-        switch sdk {
-        case .macOS: "macos"
-        case .macCatalyst: "maccatalyst"
-        case .iOS, .iOSSimulator: "ios"
-        case .tvOS, .tvOSSimulator: "tvos"
-        case .watchOS, .watchOSSimulator: "watchos"
-        case .visionOS, .visionOSSimulator: "visionos"
+        dependency.matchesPlatform(platform) && dependency.conditions.allSatisfy { condition in
+            condition.config == nil || condition.config == configuration.rawValue
         }
     }
 
