@@ -1,0 +1,3 @@
+import Sample
+
+print(answer())

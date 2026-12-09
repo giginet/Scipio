@@ -72,9 +72,8 @@ struct FrameworkComponentsCollector {
         let targetName = buildProduct.target.c99name
         let generatedFrameworkPath = generatedFrameworkPath()
 
-        let isVersionedBundle = fileSystem.exists(
-            generatedFrameworkPath.appending(component: "Resources"),
-            followSymlink: true
+        let isVersionedBundle = fileSystem.isSymlink(
+            generatedFrameworkPath.appending(components: "Versions", "Current")
         )
 
         let binaryPath = generatedFrameworkPath.appending(component: targetName)

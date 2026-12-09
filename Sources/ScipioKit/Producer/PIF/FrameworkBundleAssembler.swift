@@ -13,6 +13,16 @@ struct FrameworkBundleAssembler {
         outputDirectory.appending(component: "\(frameworkComponents.frameworkName).framework")
     }
 
+    private var sourceFrameworkVersion: String {
+        frameworkComponents.frameworkPath.appending(components: "Versions", "Current")
+            .resolvingSymlinksInPath().lastPathComponent
+    }
+
+    private var frameworkComponentsDestinationPath: URL {
+        guard frameworkComponents.isVersionedBundle else { return frameworkBundlePath }
+        return frameworkBundlePath.appending(components: "Versions", sourceFrameworkVersion)
+    }
+
     init(
         frameworkComponents: FrameworkComponents,
         keepPublicHeadersStructure: Bool,
@@ -29,7 +39,7 @@ struct FrameworkBundleAssembler {
 
     @discardableResult
     func assemble() throws -> URL {
-        try fileSystem.createDirectory(frameworkBundlePath, recursive: true)
+        try fileSystem.createDirectory(frameworkComponentsDestinationPath, recursive: true)
 
         try copyBinary()
 
@@ -45,15 +55,33 @@ struct FrameworkBundleAssembler {
                 frameworkInfoPlistPath: frameworkComponents.infoPlistPath,
                 resourceBundlePath: frameworkComponents.resourceBundlePath
             ),
-            destinationFrameworkBundlePath: frameworkBundlePath
+            destinationFrameworkComponentsPath: frameworkComponentsDestinationPath
         )
+
+        if frameworkComponents.isVersionedBundle {
+            try createVersionedBundleLinks()
+        }
 
         return frameworkBundlePath
     }
 
+    private func createVersionedBundleLinks() throws {
+        try fileSystem.createSymbolicLink(
+            at: frameworkBundlePath.appending(components: "Versions", "Current"),
+            destination: sourceFrameworkVersion
+        )
+        for componentName in [frameworkComponents.frameworkName, "Headers", "Modules", "Resources"] {
+            guard fileSystem.exists(frameworkComponentsDestinationPath.appending(component: componentName)) else { continue }
+            try fileSystem.createSymbolicLink(
+                at: frameworkBundlePath.appending(component: componentName),
+                destination: "Versions/Current/\(componentName)"
+            )
+        }
+    }
+
     private func copyBinary() throws {
         let sourcePath = frameworkComponents.binaryPath
-        let destinationPath = frameworkBundlePath.appending(component: frameworkComponents.frameworkName)
+        let destinationPath = frameworkComponentsDestinationPath.appending(component: frameworkComponents.frameworkName)
         if fileSystem.isSymlink(sourcePath) {
             // Frameworks for macOS have Versions. So their binaries are symlinks
             // Follow symlink to copy a original binary
@@ -78,7 +106,7 @@ struct FrameworkBundleAssembler {
             return
         }
 
-        let headerDir = frameworkBundlePath.appending(component: "Headers")
+        let headerDir = frameworkComponentsDestinationPath.appending(component: "Headers")
 
         try fileSystem.createDirectory(headerDir)
 
@@ -167,7 +195,7 @@ struct FrameworkBundleAssembler {
             return
         }
 
-        let modulesDir = frameworkBundlePath.appending(component: "Modules")
+        let modulesDir = frameworkComponentsDestinationPath.appending(component: "Modules")
 
         try fileSystem.createDirectory(modulesDir)
 
@@ -204,13 +232,13 @@ extension FrameworkBundleAssembler {
 
         func copyResources(
             sourceContext: SourceContext,
-            destinationFrameworkBundlePath: URL
+            destinationFrameworkComponentsPath: URL
         ) throws {
             if sourceContext.isFrameworkVersionedBundle {
                 // The framework is a versioned bundle, so copy entire Resources directory
                 // instead of copying its Info.plist and resource bundle separately.
                 let sourceResourcesPath = sourceContext.frameworkBundlePath.appending(component: "Resources")
-                let destinationResourcesPath = destinationFrameworkBundlePath.appending(component: "Resources")
+                let destinationResourcesPath = destinationFrameworkComponentsPath.appending(component: "Resources")
                 try fileSystem.copy(
                     from: sourceResourcesPath.resolvingSymlinksInPath(),
                     to: destinationResourcesPath
@@ -227,11 +255,11 @@ extension FrameworkBundleAssembler {
             } else {
                 try copyInfoPlist(
                     sourceContext: sourceContext,
-                    destinationFrameworkBundlePath: destinationFrameworkBundlePath
+                    destinationFrameworkBundlePath: destinationFrameworkComponentsPath
                 )
                 let copiedResourceBundlePath = try copyResourceBundle(
                     sourceContext: sourceContext,
-                    destinationFrameworkBundlePath: destinationFrameworkBundlePath
+                    destinationFrameworkBundlePath: destinationFrameworkComponentsPath
                 )
 
                 if let copiedResourceBundlePath {
