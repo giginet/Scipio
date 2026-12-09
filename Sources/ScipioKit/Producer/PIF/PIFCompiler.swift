@@ -71,7 +71,7 @@ struct PIFCompiler: Compiler {
                 }
             } catch {
                 logger.error("Unable to build for \(sdk.displayName)", metadata: .color(.red))
-                logger.error(error)
+                throw error
             }
         }
 
