@@ -41,4 +41,28 @@ struct PIFManipulatorTests {
 
         #expect(dumpedString.contains("MY_VALUE"))
     }
+
+    @Test
+    func removesDynamicTargetVariants() throws {
+        let input = """
+        [
+          {"type":"project","signature":"project","contents":{"targets":["static","dynamic"]}},
+          {"type":"target","signature":"static","contents":{"name":"Foo","guid":"PACKAGE-TARGET:Foo",
+            "dynamicTargetVariantGuid":"PACKAGE-TARGET:Foo-dynamic"}},
+          {"type":"target","signature":"dynamic","contents":{"name":"Foo","guid":"PACKAGE-TARGET:Foo-dynamic"}}
+        ]
+        """
+        let expected = """
+        [
+          {"type":"project","signature":"project","contents":{"targets":["static"]}},
+          {"type":"target","signature":"static","contents":{"name":"Foo","guid":"PACKAGE-TARGET:Foo"}}
+        ]
+        """
+        let manipulator = try PIFManipulator(jsonData: Data(input.utf8))
+
+        manipulator.removeDynamicTargetVariants()
+
+        let output = try JSONSerialization.jsonObject(with: manipulator.dump()) as? NSArray
+        #expect(try output == JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSArray)
+    }
 }
