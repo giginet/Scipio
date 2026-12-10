@@ -101,7 +101,6 @@ struct PIFGenerator {
         configuration.buildSettings["PRODUCT_MODULE_NAME"] = "$(EXECUTABLE_NAME:c99extidentifier)"
 #endif
         configuration.buildSettings["EXECUTABLE_NAME"] = .string(target.c99Name)
-        configuration.buildSettings["TARGET_NAME"] = .string(name)
         configuration.buildSettings["PRODUCT_BUNDLE_IDENTIFIER"] = .string(name.spm_mangledToBundleIdentifier())
         configuration.buildSettings["CLANG_ENABLE_MODULES"] = true
         configuration.buildSettings["DEFINES_MODULE"] = true
