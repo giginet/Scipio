@@ -47,7 +47,7 @@ struct PIFGenerator {
             "--package-path",
             packageLocator.packageDirectory.path(percentEncoded: false),
             "--build-system",
-            "xcode",
+            "swiftbuild",
         ]
         let jsonString = try await executor.execute(commands).unwrapOutput()
         let data = jsonString.data(using: .utf8)!
@@ -56,6 +56,7 @@ struct PIFGenerator {
 
     func generateJSON(for sdk: SDK, destinationDir: Foundation.URL) async throws -> Foundation.URL {
         let manipulator = try await buildPIFManipulator()
+        manipulator.removeDynamicTargetVariants()
         manipulator.removeHostMacroDependencies(
             macroPlan?.hostOnlyDependencies ?? [:], productDependencies: macroPlan?.hostOnlyProductDependencies ?? [:]
         )
@@ -73,7 +74,7 @@ struct PIFGenerator {
 
     private func updateTarget(_ target: inout PIFKit.Target, sdk: SDK) {
         switch target.productType {
-        case .objectFile:
+        case .objectFile, .swiftStaticLibrary:
             updateObjectFileTarget(&target, sdk: sdk)
         case .bundle:
             generateInfoPlistForResource(for: &target)
@@ -101,13 +102,17 @@ struct PIFGenerator {
         configuration.buildSettings["PRODUCT_MODULE_NAME"] = "$(EXECUTABLE_NAME:c99extidentifier)"
 #endif
         configuration.buildSettings["EXECUTABLE_NAME"] = .string(target.c99Name)
-        configuration.buildSettings["TARGET_NAME"] = .string(name)
         configuration.buildSettings["PRODUCT_BUNDLE_IDENTIFIER"] = .string(name.spm_mangledToBundleIdentifier())
         configuration.buildSettings["CLANG_ENABLE_MODULES"] = true
         configuration.buildSettings["DEFINES_MODULE"] = true
         configuration.buildSettings["SKIP_INSTALL"] = false
         configuration.buildSettings["INSTALL_PATH"] = "/usr/local/lib"
         configuration.buildSettings["ONLY_ACTIVE_ARCH"] = false
+        // A swiftbuild PIF sets this to `auto`, which links Swift-only targets with swiftc.
+        // swiftc does not accept `-Wl,` flags such as `-Wl,-make_mergeable`.
+        configuration.buildSettings["LINKER_DRIVER"] = "clang"
+        // SwiftPM can restrict modules shared with macros to the host platform when it uses prebuilt swift-syntax.
+        configuration.buildSettings["SUPPORTED_PLATFORMS"] = "$(AVAILABLE_PLATFORMS)"
 
         configuration.buildSettings["GENERATE_INFOPLIST_FILE"] = true
         // These values are required to ship built frameworks to AppStore as embedded frameworks

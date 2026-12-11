@@ -74,4 +74,27 @@ struct MacroDependencyTests {
         let buildFiles = try #require(phases.first?["buildFiles"] as? [[String: Any]])
         #expect(buildFiles.compactMap { $0["targetReference"] as? String } == ["framework"])
     }
+
+    @Test("Host cleanup matches product GUIDs qualified by package")
+    func removesPackageQualifiedProductReference() throws {
+        let input = """
+        [
+          {"type":"target","contents":{"name":"Client","guid":"PACKAGE-TARGET:Client","dependencies":[
+            {"guid":"PACKAGE-PRODUCT:my_package_Shared.Shared"},
+            {"guid":"PACKAGE-PRODUCT:my_package_SharedExtra.SharedExtra"},
+            {"guid":"PACKAGE-PRODUCT:my_package_ExtraShared.ExtraShared"}]}}
+        ]
+        """
+        let manipulator = try PIFManipulator(jsonData: Data(input.utf8))
+
+        manipulator.removeHostMacroDependencies(["Client": [.product("Shared")]])
+
+        let output = try JSONSerialization.jsonObject(with: manipulator.dump()) as? [[String: Any]]
+        let client = try #require(output?.first?["contents"] as? [String: Any])
+        let dependencies = try #require(client["dependencies"] as? [[String: Any]])
+        #expect(dependencies.compactMap { $0["guid"] as? String } == [
+            "PACKAGE-PRODUCT:my_package_SharedExtra.SharedExtra",
+            "PACKAGE-PRODUCT:my_package_ExtraShared.ExtraShared",
+        ])
+    }
 }

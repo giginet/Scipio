@@ -41,7 +41,6 @@ struct FrameworkBundleAssembler {
         try resourcesProcessor.copyResources(
             sourceContext: .init(
                 isFrameworkVersionedBundle: frameworkComponents.isVersionedBundle,
-                frameworkBundlePath: frameworkComponents.frameworkPath,
                 frameworkInfoPlistPath: frameworkComponents.infoPlistPath,
                 resourceBundlePath: frameworkComponents.resourceBundlePath
             ),
@@ -191,7 +190,6 @@ extension FrameworkBundleAssembler {
     struct ResourcesProcessor {
         struct SourceContext {
             let isFrameworkVersionedBundle: Bool
-            let frameworkBundlePath: URL
             let frameworkInfoPlistPath: URL
             let resourceBundlePath: URL?
         }
@@ -207,17 +205,19 @@ extension FrameworkBundleAssembler {
             destinationFrameworkBundlePath: URL
         ) throws {
             if sourceContext.isFrameworkVersionedBundle {
-                // The framework is a versioned bundle, so copy entire Resources directory
-                // instead of copying its Info.plist and resource bundle separately.
-                let sourceResourcesPath = sourceContext.frameworkBundlePath.appending(component: "Resources")
+                // The framework is a versioned bundle, so copy its Info.plist and resource bundle into Resources.
+                // The built Resources directory cannot be copied as is: with a `swiftbuild` PIF it has no
+                // resource bundle, and it has binary dependencies (.xcframework) in it.
                 let destinationResourcesPath = destinationFrameworkBundlePath.appending(component: "Resources")
+                try fileSystem.createDirectory(destinationResourcesPath)
                 try fileSystem.copy(
-                    from: sourceResourcesPath.resolvingSymlinksInPath(),
-                    to: destinationResourcesPath
+                    from: sourceContext.frameworkInfoPlistPath,
+                    to: destinationResourcesPath.appending(component: "Info.plist")
                 )
 
-                if let resourceBundleName = sourceContext.resourceBundlePath?.lastPathComponent {
-                    let resourceBundlePath = destinationResourcesPath.appending(component: resourceBundleName)
+                if let sourceResourceBundlePath = sourceContext.resourceBundlePath {
+                    let resourceBundlePath = destinationResourcesPath.appending(component: sourceResourceBundlePath.lastPathComponent)
+                    try fileSystem.copy(from: sourceResourceBundlePath, to: resourceBundlePath)
                     // A resource bundle of versioned bundle framework has "Contents/Resources" directory.
                     try extractPrivacyInfoIfExists(
                         from: "Contents", "Resources", "PrivacyInfo.xcprivacy",
