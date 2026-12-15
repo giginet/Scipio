@@ -38,10 +38,11 @@ struct PartialCacheTests {
             Issue.record("The runner must raise an error.")
         } catch {
             guard case let .compilerError(details) = error as? Runner.Error,
-                  case .terminated = details as? ProcessExecutorError else {
+                  case .terminated(let message) = details as? ProcessExecutorError else {
                 Issue.record("Unexpected error occurred.")
                 return
             }
+            #expect(message?.contains("Bad.swift") == true)
 
             let baseLibraryPath = frameworkOutputDir.appendingPathComponent("Base.xcframework")
             #expect(fileManager.fileExists(atPath: baseLibraryPath.path))
