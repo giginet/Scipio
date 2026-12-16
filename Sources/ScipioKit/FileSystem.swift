@@ -54,6 +54,13 @@ public protocol FileSystem: Sendable {
     ///   - recursive: If true, create intermediate directories as needed.
     func createDirectory(_ directoryPath: URL, recursive: Bool) throws
 
+    /// Creates a symbolic link with the given destination path.
+    /// - Parameters:
+    ///   - path: The URL of the symbolic link.
+    ///   - destination: The path the link points to. Relative paths are resolved from the directory containing the link.
+    /// - Throws: A `CocoaError` with code `featureUnsupported` if symbolic links are not supported.
+    func createSymbolicLink(at path: URL, destination: String) throws
+
     /// Moves an item from one URL to another.
     /// - Parameters:
     ///   - fromURL: The source URL.
@@ -72,6 +79,10 @@ public protocol FileSystem: Sendable {
 }
 
 extension FileSystem {
+    public func createSymbolicLink(at path: URL, destination: String) throws {
+        throw CocoaError(.featureUnsupported)
+    }
+
     /// Creates a directory at the specified URL without creating intermediate directories.
     /// - Parameter directoryPath: The directory URL to create.
     /// - Throws: An error if directory creation fails.
@@ -186,6 +197,13 @@ public struct LocalFileSystem: FileSystem {
             }
             throw error
         }
+    }
+
+    public func createSymbolicLink(at path: URL, destination: String) throws {
+        try FileManager.default.createSymbolicLink(
+            atPath: path.path(percentEncoded: false),
+            withDestinationPath: destination
+        )
     }
 
     public func move(from fromURL: URL, to toURL: URL) throws {
