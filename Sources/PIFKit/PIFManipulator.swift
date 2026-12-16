@@ -80,12 +80,47 @@ package final class PIFManipulator {
         }
     }
 
+    /// Removes the dynamic variants that `dump-pif --build-system swiftbuild` emits for each library target.
+    ///
+    /// A dynamic variant has the same name as its static target, so `swbuild build --target <name>` fails with
+    /// "Found multiple targets named '<name>'". Scipio converts the static target into a framework itself,
+    /// and no other target depends on the variants.
+    package func removeDynamicTargetVariants() {
+        let targets = topLevelObject.arrayValue.filter { $0["type"].stringValue == "target" }
+        let variantGUIDs = Set(targets.compactMap { $0["contents"]["dynamicTargetVariantGuid"].string })
+        guard !variantGUIDs.isEmpty else { return }
+        let variants = targets.filter { variantGUIDs.contains($0["contents"]["guid"].stringValue) }
+        let variantSignatures = Set(variants.map { $0["signature"].stringValue })
+
+        var objects = topLevelObject.arrayValue.filter { !variants.contains($0) }
+        for index in objects.indices {
+            switch objects[index]["type"].stringValue {
+            case "target":
+                objects[index]["contents"].dictionaryObject?.removeValue(forKey: "dynamicTargetVariantGuid")
+            case "project":
+                objects[index]["contents"]["targets"].arrayObject = objects[index]["contents"]["targets"].arrayValue
+                    .filter { !variantSignatures.contains($0.stringValue) }.map(\.object)
+            default:
+                break
+            }
+        }
+        topLevelObject = JSON(objects.map(\.object))
+    }
+
     private static func guidMatches(_ guid: String, dependency: PIFDependency) -> Bool {
         let prefix = switch dependency {
         case .target(let name): "PACKAGE-TARGET:\(name)"
         case .product(let name): "PACKAGE-PRODUCT:\(name)"
         }
-        return guid == prefix || guid.hasPrefix("\(prefix)@")
+        if guid == prefix || guid.hasPrefix("\(prefix)@") {
+            return true
+        }
+        // `dump-pif --build-system swiftbuild` qualifies product GUIDs by package:
+        // `PACKAGE-PRODUCT:<package identity>_<product name>.<product name>`.
+        if case .product(let name) = dependency {
+            return guid.hasPrefix("PACKAGE-PRODUCT:") && guid.hasSuffix("_\(name).\(name)")
+        }
+        return false
     }
 
     /// Dump manipulating JSON data

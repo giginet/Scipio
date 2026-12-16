@@ -89,6 +89,46 @@ struct FrameworkBundleAssemblerTests {
         #expect(path.lastPathComponent == "common.h")
     }
 
+    @Test("Resources of a versioned bundle have only Info.plist, the resource bundle and its privacy manifest")
+    func copyResources_versionedBundle() throws {
+        let outputDirectory = temporaryDirectory.appending(component: #function)
+        let productsDirectory = temporaryDirectory.appending(component: "\(#function)-products")
+        defer {
+            try? fileSystem.removeFileTree(outputDirectory)
+            try? fileSystem.removeFileTree(productsDirectory)
+        }
+
+        let frameworkPath = productsDirectory.appending(component: "Foo.framework")
+        let builtResourcesPath = frameworkPath.appending(component: "Resources")
+        let resourceBundlePath = productsDirectory.appending(component: "Foo_Foo.bundle")
+        for path in [
+            frameworkPath.appending(component: "Foo"),
+            builtResourcesPath.appending(component: "Info.plist"),
+            builtResourcesPath.appending(components: "SomeBinary.framework", "SomeBinary"),
+            resourceBundlePath.appending(components: "Contents", "Resources", "PrivacyInfo.xcprivacy"),
+        ] {
+            try fileSystem.writeFileContents(path, string: "")
+        }
+
+        let assembler = FrameworkBundleAssembler(
+            frameworkComponents: FrameworkComponents(
+                isVersionedBundle: true,
+                frameworkName: "Foo",
+                frameworkPath: frameworkPath,
+                binaryPath: frameworkPath.appending(component: "Foo"),
+                infoPlistPath: builtResourcesPath.appending(component: "Info.plist"),
+                resourceBundlePath: resourceBundlePath
+            ),
+            keepPublicHeadersStructure: false,
+            outputDirectory: outputDirectory,
+            fileSystem: fileSystem
+        )
+        try assembler.assemble()
+
+        let resourcesPath = outputDirectory.appending(components: "Foo.framework", "Resources")
+        #expect(Set(try fileSystem.getDirectoryContents(resourcesPath)) == ["Info.plist", "PrivacyInfo.xcprivacy", "Foo_Foo.bundle"])
+    }
+
     private func assembleFramework(keepPublicHeadersStructure: Bool, outputDirectory: URL) throws {
         let fixture = fixturesPath.appendingPathComponent("FrameworkBundleAssemblerTests")
         let frameworkComponents = FrameworkComponents(

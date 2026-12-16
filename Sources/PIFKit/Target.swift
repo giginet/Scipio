@@ -15,6 +15,8 @@ package struct Target: Sendable, Codable, Equatable, JSONConvertible {
         case unitTest = "com.apple.product-type.bundle.unit-test"
         case bundle = "com.apple.product-type.bundle"
         case packageProduct = "packageProduct"
+        /// A library module target in a PIF generated with `--build-system swiftbuild`.
+        case swiftStaticLibrary = "org.swift.product-type.library.static"
     }
 
     package var name: String
