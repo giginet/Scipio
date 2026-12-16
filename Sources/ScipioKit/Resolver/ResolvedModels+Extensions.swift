@@ -1,4 +1,5 @@
 import Foundation
+import PackageManifestKit
 import ScipioKitCore
 
 extension ResolvedPackage {
@@ -66,6 +67,12 @@ extension ResolvedModule {
 }
 
 extension ResolvedModule.Dependency {
+    var conditions: [PackageCondition] {
+        switch self {
+        case .module(_, let conditions), .product(_, let conditions): conditions
+        }
+    }
+
     var dependencies: [Self] {
         switch self {
         case .module(let module, _):
@@ -98,6 +105,10 @@ extension ResolvedModule.Dependency {
 
     var moduleNames: [String] {
         modules.map(\.name)
+    }
+
+    func matchesPlatform(_ platform: String) -> Bool {
+        conditions.allSatisfy { $0.platformNames.isEmpty || $0.platformNames.contains(platform) }
     }
 }
 
