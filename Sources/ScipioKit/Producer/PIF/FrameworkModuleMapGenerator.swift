@@ -153,7 +153,25 @@ struct FrameworkModuleMapGenerator {
         context.resolvedTarget.dependencies
             .compactMap(\.module)
             .filter { $0.underlying.type.isFrameworkLinkable }
-            .map { "    link framework \"\($0.c99name)\"" }
+            .map { module in
+                let name: String
+                if case .binary(let location) = module.resolvedModuleType {
+                    name = binaryFrameworkName(for: location, sdk: context.sdk) ?? module.c99name
+                } else {
+                    name = module.c99name
+                }
+                let escapedName = name.replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "\"", with: "\\\"")
+                return "    link framework \"\(escapedName)\""
+            }
+    }
+
+    private func binaryFrameworkName(for location: ResolvedModuleType.BinaryArtifactLocation, sdk: SDK) -> String? {
+        let artifact = location.artifactURL(rootPackageDirectory: packageLocator.packageDirectory)
+        let infoPlist = artifact.appending(component: "Info.plist")
+        guard let data = try? fileSystem.readFileContents(infoPlist),
+              let metadata = try? PropertyListDecoder().decode(XCFrameworkMetadata.self, from: data) else { return nil }
+        return metadata.frameworkName(for: sdk)
     }
 
     private func generateModuleMapFile(
