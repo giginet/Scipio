@@ -65,4 +65,28 @@ struct PIFManipulatorTests {
         let output = try JSONSerialization.jsonObject(with: manipulator.dump()) as? NSArray
         #expect(try output == JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSArray)
     }
+
+    @Test
+    func renamesProductTargetsSharingModuleNames() throws {
+        let input = """
+        [
+          {"type":"target","contents":{"name":"Foo-product","guid":"PACKAGE-PRODUCT:dep_Foo.Foo"}},
+          {"type":"target","contents":{"name":"Foo-product","guid":"PACKAGE-TARGET:Foo-product"}},
+          {"type":"target","contents":{"name":"Bar-product","guid":"PACKAGE-PRODUCT:dep_Bar.Bar"}}
+        ]
+        """
+        let expected = """
+        [
+          {"type":"target","contents":{"name":"PACKAGE-PRODUCT:dep_Foo.Foo","guid":"PACKAGE-PRODUCT:dep_Foo.Foo"}},
+          {"type":"target","contents":{"name":"Foo-product","guid":"PACKAGE-TARGET:Foo-product"}},
+          {"type":"target","contents":{"name":"Bar-product","guid":"PACKAGE-PRODUCT:dep_Bar.Bar"}}
+        ]
+        """
+        let manipulator = try PIFManipulator(jsonData: Data(input.utf8))
+
+        manipulator.renameProductTargetsSharingModuleNames()
+
+        let output = try JSONSerialization.jsonObject(with: manipulator.dump()) as? NSArray
+        #expect(try output == JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSArray)
+    }
 }

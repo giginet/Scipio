@@ -57,6 +57,7 @@ struct PIFGenerator {
     func generateJSON(for sdk: SDK, destinationDir: Foundation.URL) async throws -> Foundation.URL {
         let manipulator = try await buildPIFManipulator()
         manipulator.removeDynamicTargetVariants()
+        manipulator.renameProductTargetsSharingModuleNames()
         manipulator.removeHostMacroDependencies(
             macroPlan?.hostOnlyDependencies ?? [:], productDependencies: macroPlan?.hostOnlyProductDependencies ?? [:]
         )

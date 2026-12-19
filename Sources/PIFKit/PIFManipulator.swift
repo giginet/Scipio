@@ -107,6 +107,21 @@ package final class PIFManipulator {
         topLevelObject = JSON(objects.map(\.object))
     }
 
+    // `swbuild build --target <name>` selects a target by name. A product target can have the name of a module,
+    // such as `Foo-product` for a product `Foo` and a module `Foo-product`. Such a product target is renamed to its GUID.
+    package func renameProductTargetsSharingModuleNames() {
+        let targets = topLevelObject.arrayValue.filter { $0["type"].stringValue == "target" }
+        let moduleNames = Set(
+            targets.filter { $0["contents"]["guid"].stringValue.hasPrefix("PACKAGE-TARGET:") }.map { $0["contents"]["name"].stringValue }
+        )
+        for index in 0..<topLevelObject.arrayValue.count where topLevelObject[index]["type"].stringValue == "target" {
+            let contents = topLevelObject[index]["contents"]
+            let guid = contents["guid"].stringValue
+            guard guid.hasPrefix("PACKAGE-PRODUCT:"), moduleNames.contains(contents["name"].stringValue) else { continue }
+            topLevelObject[index]["contents"]["name"].string = guid
+        }
+    }
+
     private static func guidMatches(_ guid: String, dependency: PIFDependency) -> Bool {
         let prefix = switch dependency {
         case .target(let name): "PACKAGE-TARGET:\(name)"
