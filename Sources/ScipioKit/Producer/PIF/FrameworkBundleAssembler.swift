@@ -205,9 +205,8 @@ extension FrameworkBundleAssembler {
             destinationFrameworkBundlePath: URL
         ) throws {
             if sourceContext.isFrameworkVersionedBundle {
-                // The framework is a versioned bundle, so copy its Info.plist and resource bundle into Resources.
-                // The built Resources directory cannot be copied as is: with a `swiftbuild` PIF it has no
-                // resource bundle, and it has binary dependencies (.xcframework) in it.
+                // Copy these files individually: Swift Build stages the resource bundle separately,
+                // and the built Resources directory can contain binary dependencies.
                 let destinationResourcesPath = destinationFrameworkBundlePath.appending(component: "Resources")
                 try fileSystem.createDirectory(destinationResourcesPath)
                 try fileSystem.copy(

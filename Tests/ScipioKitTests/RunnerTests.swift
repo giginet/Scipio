@@ -405,9 +405,9 @@ final class RunnerTests: XCTestCase {
         )
     }
 
-    /// A dynamic library product named like its module (`Foo` in DynLib), consumed by another package's module (`Bar`).
-    /// The build fails with "duplicate output file ... Foo.build/Foo.DependencyMetadataFileList"
-    /// if both PIF targets have the same TARGET_NAME.
+    // A dynamic library product named like its module (`Foo` in DynLib), consumed by another package's module (`Bar`).
+    // The build fails with "duplicate output file ... Foo.build/Foo.DependencyMetadataFileList"
+    // if both PIF targets have the same TARGET_NAME.
     func testBuildModuleDependingOnSameNamedDynamicProduct() async throws {
         let runner = Runner(
             mode: .prepareDependencies,

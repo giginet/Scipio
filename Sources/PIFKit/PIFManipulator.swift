@@ -80,19 +80,19 @@ package final class PIFManipulator {
         }
     }
 
-    /// Removes the dynamic variants that `dump-pif --build-system swiftbuild` emits for each library target.
-    ///
-    /// A dynamic variant has the same name as its static target, so `swbuild build --target <name>` fails with
-    /// "Found multiple targets named '<name>'". Scipio converts the static target into a framework itself,
-    /// and no other target depends on the variants.
+    // Removes the dynamic variants that `dump-pif --build-system swiftbuild` emits for each library target.
+    // A dynamic variant has the same name as its static target, so `swbuild build --target <name>` fails with
+    // "Found multiple targets named '<name>'". Scipio converts the static target into a framework itself,
+    // and no other target depends on the variants.
     package func removeDynamicTargetVariants() {
         let targets = topLevelObject.arrayValue.filter { $0["type"].stringValue == "target" }
         let variantGUIDs = Set(targets.compactMap { $0["contents"]["dynamicTargetVariantGuid"].string })
         guard !variantGUIDs.isEmpty else { return }
-        let variants = targets.filter { variantGUIDs.contains($0["contents"]["guid"].stringValue) }
-        let variantSignatures = Set(variants.map { $0["signature"].stringValue })
+        let variantSignatures = Set(
+            targets.filter { variantGUIDs.contains($0["contents"]["guid"].stringValue) }.map { $0["signature"].stringValue }
+        )
 
-        var objects = topLevelObject.arrayValue.filter { !variants.contains($0) }
+        var objects = topLevelObject.arrayValue.filter { !variantSignatures.contains($0["signature"].stringValue) }
         for index in objects.indices {
             switch objects[index]["type"].stringValue {
             case "target":
