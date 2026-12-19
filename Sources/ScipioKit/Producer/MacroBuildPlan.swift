@@ -6,7 +6,7 @@ struct MacroBuildPlan {
     let modules: [ResolvedModule]
     let targetDependencies: [String: [String]]
     let hostOnlyDependencies: [String: Set<PIFDependency>]
-    let hostOnlyProductDependencies: [String: Set<PIFDependency>]
+    let hostOnlyProductDependencies: [PIFDependency: Set<PIFDependency>]
 
     init(
         graph: DependencyGraph<BuildProduct>, buildOptions: BuildOptions,
@@ -47,7 +47,7 @@ struct MacroBuildPlan {
         let packages = Dictionary(graph.allNodes.map { ($0.value.package.id, $0.value.package) }, uniquingKeysWith: { first, _ in first })
         self.hostOnlyProductDependencies = packages.values.flatMap(\.products).reduce(into: [:]) { result, product in
             guard product.modules.contains(where: { dependencies.hostOnly[$0.name] != nil }) else { return }
-            result[product.name] = Self.hostOnlyDependencyReferences(
+            result[.product(product.name, package: product.packageID.packageIdentity)] = Self.hostOnlyDependencyReferences(
                 for: product.modules, buildOptions: buildOptions, buildOptionsMatrix: buildOptionsMatrix
             )
         }
@@ -101,7 +101,7 @@ struct MacroBuildPlan {
             let modules = dependency.modules.filter { platform == nil || $0.underlying.type != .macro }
             guard !modules.isEmpty else { return }
             if let product = dependency.product {
-                references.insert(.product(product.name))
+                references.insert(.product(product.name, package: product.packageID.packageIdentity))
             }
             for module in modules where visited.insert(module).inserted {
                 references.insert(.target(module.name))

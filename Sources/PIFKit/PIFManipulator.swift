@@ -3,7 +3,7 @@ import SwiftyJSON
 
 package enum PIFDependency: Hashable {
     case target(String)
-    case product(String)
+    case product(String, package: String)
 }
 
 /// Manipulates PIF JSON data
@@ -30,7 +30,7 @@ package final class PIFManipulator {
     }
 
     package func removeHostMacroDependencies(
-        _ dependenciesByTarget: [String: Set<PIFDependency>], productDependencies: [String: Set<PIFDependency>] = [:]
+        _ dependenciesByTarget: [String: Set<PIFDependency>], productDependencies: [PIFDependency: Set<PIFDependency>] = [:]
     ) {
         let targets = topLevelObject.arrayValue.filter { $0["type"].stringValue == "target" }
         for index in 0..<topLevelObject.arrayValue.count where topLevelObject[index]["type"].stringValue == "target" {
@@ -38,7 +38,7 @@ package final class PIFManipulator {
             let targetName = contents["name"].stringValue
             let guid = contents["guid"].stringValue
             let hostDependencies: Set<PIFDependency>
-            if let product = productDependencies.first(where: { Self.guidMatches(guid, dependency: .product($0.key)) }) {
+            if let product = productDependencies.first(where: { Self.guidMatches(guid, dependency: $0.key) }) {
                 hostDependencies = product.value
             } else if !guid.hasPrefix("PACKAGE-PRODUCT:"), let dependencies = dependenciesByTarget[targetName] {
                 hostDependencies = dependencies
@@ -125,15 +125,15 @@ package final class PIFManipulator {
     private static func guidMatches(_ guid: String, dependency: PIFDependency) -> Bool {
         let prefix = switch dependency {
         case .target(let name): "PACKAGE-TARGET:\(name)"
-        case .product(let name): "PACKAGE-PRODUCT:\(name)"
+        case .product(let name, _): "PACKAGE-PRODUCT:\(name)"
         }
         if guid == prefix || guid.hasPrefix("\(prefix)@") {
             return true
         }
         // `dump-pif --build-system swiftbuild` qualifies product GUIDs by package:
         // `PACKAGE-PRODUCT:<package identity>_<product name>.<product name>`.
-        if case .product(let name) = dependency {
-            return guid.hasPrefix("PACKAGE-PRODUCT:") && guid.hasSuffix("_\(name).\(name)")
+        if case .product(let name, let package) = dependency {
+            return guid == "PACKAGE-PRODUCT:\(package)_\(name).\(name)"
         }
         return false
     }
