@@ -119,6 +119,92 @@ struct RegistryTests {
         #expect(keys[target] == nil)
     }
 
+    @Test(.temporaryDirectory, arguments: [true, false])
+    func rebuildsResolvedPackagesWhenRegistryPathChanges(shortPathFirst: Bool) async throws {
+        let directory = TemporaryDirectory.url
+        let identity = "example.library"
+        let version = "2.0.2"
+        let registryURL = "https://packages.example.com"
+        let targetName = "RegistryLibrary"
+        let shortKey = "registry-e76ed1d4"
+        let longKey = "registry-e76ed1d4e0a930c2d7eb5ed7321c2d9e"
+        let initial = try RegistryResolutionFixture(
+            at: directory, identity: identity, version: version, registryURL: registryURL,
+            targetName: targetName, directoryKey: shortPathFirst ? shortKey : longKey
+        )
+        let current = try RegistryResolutionFixture(
+            at: directory, identity: identity, version: version, registryURL: registryURL,
+            targetName: targetName, directoryKey: shortPathFirst ? longKey : shortKey
+        )
+        let lockfile = directory.appendingPathComponent("Package.resolved")
+        let originalLockfile = try Data(contentsOf: lockfile)
+        let packageResolved = try JSONDecoder().decode(PackageResolved.self, from: originalLockfile)
+        let cacheKey = try #require(PackageResolver.CacheSystem.cacheKey(for: packageResolved))
+        let storage = PackageResolver.LocalDiskCacheStorage(baseURL: initial.resolvedPackagesCacheDirectory)
+
+        func resolve(_ fixture: RegistryResolutionFixture) async throws -> (package: ResolvedPackage, dumpedDependency: Bool) {
+            let result = try await fixture.resolveWithProjectCache()
+            let package = try #require(result.graph.allPackages.values.first { $0.id.packageIdentity == identity })
+            return (package, result.dumpedDependency)
+        }
+
+        func expectPackagePath(_ package: ResolvedPackage, in fixture: RegistryResolutionFixture) throws {
+            let module = try #require(package.targets.first { $0.name == targetName })
+            #expect(package.pinState == .registry(identity: identity, version: version))
+            #expect(package.path == fixture.dependencyDirectory.path)
+            #expect(module.localPackageURL.path == fixture.dependencyDirectory.path)
+        }
+
+        let seeded = try await resolve(initial)
+        #expect(seeded.dumpedDependency)
+        let seededPackages = try await storage.fetchResolvedPackages(for: cacheKey)
+        try expectPackagePath(try #require(seededPackages.first { $0.id.packageIdentity == identity }), in: initial)
+        try #require(FileManager.default.fileExists(atPath: initial.dependencyDirectory.path))
+        try #require(FileManager.default.fileExists(atPath: current.dependencyDirectory.path))
+
+        let rebuilt = try await resolve(current)
+        #expect(rebuilt.dumpedDependency)
+        try expectPackagePath(rebuilt.package, in: current)
+        let rebuiltPackages = try await storage.fetchResolvedPackages(for: cacheKey)
+        try expectPackagePath(try #require(rebuiltPackages.first { $0.id.packageIdentity == identity }), in: current)
+
+        let restored = try await resolve(current)
+        #expect(!restored.dumpedDependency)
+        try expectPackagePath(restored.package, in: current)
+        #expect(try Data(contentsOf: lockfile) == originalLockfile)
+    }
+
+    @Test(.temporaryDirectory)
+    func rebuildsResolvedPackagesWhenPinIsAdded() async throws {
+        let directory = TemporaryDirectory.url
+        let registryURL = "https://packages.example.com"
+        let initial = try RegistryResolutionFixture(
+            at: directory, identity: "example.library", version: "1.0.0",
+            registryURL: registryURL, targetName: "RegistryLibrary"
+        )
+        let seeded = try await initial.resolveWithProjectCache()
+        #expect(seeded.dumpedDependency)
+
+        let added = try RegistryResolutionFixture(
+            at: directory, identity: "example.added", version: "1.0.0",
+            registryURL: registryURL, targetName: "AddedLibrary"
+        )
+        try initial.writeResolvedFile(dependencies: [initial, added])
+
+        let rebuilt = try await initial.resolveWithProjectCache(including: added)
+        #expect(rebuilt.dumpedDependency)
+        let addedPackage = try #require(rebuilt.graph.allPackages.values.first { $0.id.packageIdentity == added.identity })
+        #expect(addedPackage.path == added.dependencyDirectory.path)
+        for (id, package) in seeded.graph.allPackages {
+            #expect(rebuilt.graph.allPackages[id]?.path == package.path)
+        }
+
+        try initial.writeResolvedFile(dependencies: [added, initial])
+        let restored = try await initial.resolveWithProjectCache(including: added)
+        #expect(!restored.dumpedDependency)
+        #expect(restored.graph.allPackages[addedPackage.id]?.path == added.dependencyDirectory.path)
+    }
+
     private func buildOptions() -> BuildOptions {
         BuildOptions(
             buildConfiguration: .release, isDebugSymbolsEmbedded: false, frameworkType: .dynamic,
@@ -130,62 +216,90 @@ struct RegistryTests {
 
 /// Prepares a consumer package and supplies SwiftPM responses for its registry dependency.
 private struct RegistryResolutionFixture: PackageLocator {
+    static let originHash = "stable-origin-hash"
     let packageDirectory: URL
     let identity: String
     let version: String
     let targetName: String
+    let directoryKey: String
 
-    private var dependencyDirectory: URL {
-        packageDirectory.appendingPathComponent(".build/registry/downloads/\(identity.replacingOccurrences(of: ".", with: "/"))/\(version)")
+    var dependencyDirectory: URL {
+        packageDirectory.appendingPathComponent(".build/registry/downloads/\(directoryKey)/\(identity.replacingOccurrences(of: ".", with: "/"))/\(version)")
     }
 
-    init(at directory: URL, identity: String, version: String, registryURL: String, targetName: String) throws {
+    init(at directory: URL, identity: String, version: String, registryURL: String, targetName: String, directoryKey: String = "registry") throws {
         self.packageDirectory = directory
         self.identity = identity
         self.version = version
         self.targetName = targetName
+        self.directoryKey = directoryKey
         for (package, target) in [(packageDirectory, "Consumer"), (dependencyDirectory, targetName)] {
             let sources = package.appendingPathComponent("Sources/\(target)")
             try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
             try "public struct Library {}".write(to: sources.appendingPathComponent("Library.swift"), atomically: true, encoding: .utf8)
         }
-        try JSONEncoder().encode(ResolvedFileFixture(pins: [
-            .init(identity: identity, state: .init(version: version)),
-        ])).write(to: directory.appendingPathComponent("Package.resolved"))
+        try writeResolvedFile(dependencies: [self])
         try writeMetadata(registry: registryURL)
     }
 
-    func makeExecutor() -> StubbableExecutor {
-        StubbableExecutor { arguments in
-            StubbableExecutorResult(arguments: arguments, success: try response(for: arguments))
+    func writeResolvedFile(dependencies: [Self]) throws {
+        let pins = dependencies.map { ResolvedFileFixture.Pin(identity: $0.identity, state: .init(version: $0.version)) }
+        try JSONEncoder().encode(ResolvedFileFixture(pins: pins))
+            .write(to: packageDirectory.appendingPathComponent("Package.resolved"))
+    }
+
+    func resolveWithProjectCache(including additionalDependency: Self? = nil) async throws -> (graph: ModulesGraph, dumpedDependency: Bool) {
+        let executor = makeExecutor(including: additionalDependency)
+        let manifest = try await ManifestLoader(executor: executor).loadManifest(for: packageDirectory)
+        let resolver = await PackageResolver(
+            packageLocator: self, rootManifest: manifest, cachePolicies: [.project],
+            fileSystem: LocalFileSystem.default, executor: executor
+        )
+        let graph = try await resolver.resolve()
+        let dumpedDependency = await executor.calledArguments.contains {
+            $0.contains("dump-package") && !$0.contains(packageDirectory.path)
+        }
+        return (graph, dumpedDependency)
+    }
+
+    func makeExecutor(including additionalDependency: Self? = nil) -> StubbableExecutor {
+        let dependencies = additionalDependency.map { [self, $0] } ?? [self]
+        return StubbableExecutor { arguments in
+            StubbableExecutorResult(arguments: arguments, success: try response(for: arguments, dependencies: dependencies))
         }
     }
 
-    private func response(for arguments: [String]) throws -> String {
+    private func response(for arguments: [String], dependencies: [Self]) throws -> String {
         switch Array(arguments.prefix(4)) {
         case ["/usr/bin/xcrun", "swift", "package", "resolve"]:
             return ""
         case ["/usr/bin/xcrun", "swift", "package", "show-dependencies"]:
-            return try dependencyTree()
+            return try dependencyTree(dependencies: dependencies)
         case ["/usr/bin/xcrun", "swift", "package", "dump-package"]:
             guard let index = arguments.firstIndex(of: "--package-path"), arguments.indices.contains(index + 1) else {
                 throw FixtureError.unexpectedCommand(arguments)
             }
-            switch arguments[index + 1] {
-            case packageDirectory.path: return try consumerManifest()
-            case dependencyDirectory.path: return try dependencyManifest()
-            default: throw FixtureError.unexpectedCommand(arguments)
+            let path = arguments[index + 1]
+            if path == packageDirectory.path {
+                return try consumerManifest(dependencies: dependencies)
             }
+            if let dependency = dependencies.first(where: { $0.dependencyDirectory.path == path }) {
+                return try dependency.dependencyManifest()
+            }
+            throw FixtureError.unexpectedCommand(arguments)
         default:
             throw FixtureError.unexpectedCommand(arguments)
         }
     }
 
-    private func consumerManifest() throws -> String {
+    private func consumerManifest(dependencies: [Self]) throws -> String {
         try json(ManifestFixture(
             name: "Consumer", packageKind: .init(root: [packageDirectory.path]),
-            dependencies: [.init(registry: [.init(identity: identity, requirement: .init(exact: [version]))])], products: [],
-            targets: [.init(name: "Consumer", dependencies: [.init(name: targetName, package: identity)])]
+            dependencies: dependencies.map {
+                .init(registry: [.init(identity: $0.identity, requirement: .init(exact: [$0.version]))])
+            },
+            products: [],
+            targets: [.init(name: "Consumer", dependencies: dependencies.map { .init(name: $0.targetName, package: $0.identity) })]
         ))
     }
 
@@ -197,16 +311,16 @@ private struct RegistryResolutionFixture: PackageLocator {
         ))
     }
 
-    private func dependencyTree() throws -> String {
+    private func dependencyTree(dependencies: [Self]) throws -> String {
         try json(DependencyFixture(
             identity: "consumer", name: "Consumer", url: packageDirectory.path,
             version: "unspecified", path: packageDirectory.path,
-            dependencies: [
+            dependencies: dependencies.map {
                 .init(
-                    identity: identity, name: targetName, url: identity,
-                    version: version, path: dependencyDirectory.path, dependencies: []
-                ),
-            ]
+                    identity: $0.identity, name: $0.targetName, url: $0.identity,
+                    version: $0.version, path: $0.dependencyDirectory.path, dependencies: []
+                )
+            }
         ))
     }
 
@@ -221,6 +335,7 @@ private struct RegistryResolutionFixture: PackageLocator {
 
     private struct ResolvedFileFixture: Encodable {
         let version = 3
+        let originHash = RegistryResolutionFixture.originHash
         let pins: [Pin]
 
         struct Pin: Encodable {

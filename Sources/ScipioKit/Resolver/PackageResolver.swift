@@ -55,31 +55,35 @@ actor PackageResolver {
     func resolve() async throws -> ModulesGraph {
         // Run `swift package resolve` and read Package.resolved`
         let packageResolved = try await PackageResolveExecutor(fileSystem: fileSystem, executor: executor).execute(packageDirectory: packageDirectory)
-        self.pins = Dictionary(uniqueKeysWithValues: packageResolved?.pins.map { ($0.id, $0) } ?? [])
-
-        // Try to restore resolved packages from cache
-        async let restoreTask = restoreCache(for: packageResolved?.originHash)
+        let cacheKey = CacheSystem.cacheKey(for: packageResolved)
+        let pins = Dictionary(uniqueKeysWithValues: packageResolved?.pins.map { ($0.id, $0) } ?? [])
+        self.pins = pins
 
         // Run `swift package show-dependencies` and parse dependency tree
-        async let showDependenciesTask = ShowDependenciesParser(executor: executor).parse(packageDirectory: packageDirectory)
-
-        let (restoredData, parseResult) = try await (restoreTask, showDependenciesTask)
-
+        let parseResult = try await ShowDependenciesParser(executor: executor).parse(packageDirectory: packageDirectory)
         self.dependencyPackagesByID = parseResult.dependencyPackagesByID
         self.dependencyPackagesByName = parseResult.dependencyPackagesByName
 
-        if let (allPackages, allModules) = restoredData {
-            self.allPackages = allPackages
-            self.allModules = allModules
+        let isRestored: Bool
+        if let cacheKey,
+           case let .restored(restored) = await cacheSystem.restoreCacheIfPossible(
+               for: cacheKey,
+               validating: { packages in
+                   Self.validateCachedPackages(packages, against: parseResult.dependencyPackagesByID, pins: pins)
+               }
+           ) {
+            self.allPackages = restored.allPackages
+            self.allModules = restored.allModules
+            isRestored = true
+        } else {
+            isRestored = false
         }
-
-        let isRestored = restoredData != nil
 
         let rootPackage = try await resolve(manifest: rootManifest)
 
-        // Cache resolved packages to specified storages if restored
-        if let originHash = packageResolved?.originHash, !isRestored {
-            await cacheSystem.cacheResolvedPackages(Array(allPackages.values), for: originHash)
+        // Store the rebuilt graph after a cache miss.
+        if let cacheKey, !isRestored {
+            await cacheSystem.cacheResolvedPackages(Array(allPackages.values), for: cacheKey)
         }
 
         return ModulesGraph(
@@ -89,12 +93,32 @@ actor PackageResolver {
         )
     }
 
-    private func restoreCache(for originHash: String?) async -> (
+    private static func validateCachedPackages(
+        _ packages: [ResolvedPackage],
+        against currentPackages: [DependencyPackage.ID: DependencyPackage],
+        pins: [Pin.ID: Pin]
+    ) -> (
         allPackages: [PackageID: ResolvedPackage],
         allModules: Set<ResolvedModule>
     )? {
-        guard let originHash,
-              case let .restored(packages) = await cacheSystem.restoreCacheIfPossible(for: originHash) else {
+        func canonicalPath(_ path: String) -> String {
+            URL(filePath: path)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .path(percentEncoded: false)
+        }
+
+        for package in packages {
+            let identity = package.id.packageIdentity
+            guard let currentPackage = currentPackages[identity],
+                  package.path == currentPackage.path || canonicalPath(package.path) == canonicalPath(currentPackage.path) else {
+                logger.info("Discarding resolved packages whose path for \(identity) no longer matches the SwiftPM dependency tree.")
+                return nil
+            }
+        }
+
+        guard packages.allSatisfy({ $0.pinState == pins[$0.id.packageIdentity]?.state }) else {
+            logger.info("Discarding resolved packages whose pins no longer match Package.resolved.")
             return nil
         }
 
@@ -113,11 +137,6 @@ actor PackageResolver {
                 "⚠️ Discarding a resolved packages cache written without system-library support",
                 metadata: .color(.yellow)
             )
-            return nil
-        }
-
-        guard packages.allSatisfy({ $0.pinState == pins[$0.id.packageIdentity]?.state }) else {
-            logger.info("Discarding resolved packages whose pins no longer match Package.resolved.")
             return nil
         }
 

@@ -37,6 +37,7 @@ public enum ArtifactKind: String, Codable, Sendable {
     case macroPlugin
 }
 
+/// Stores resolved package snapshots. Use the supplied `originHash` argument as an opaque cache key.
 public protocol ResolvedPackagesCacheStorage: Sendable {
     /// The display name of the cache storage used for logging purpose
     var displayName: String { get }
