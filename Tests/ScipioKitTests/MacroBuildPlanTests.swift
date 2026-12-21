@@ -28,10 +28,10 @@ struct MacroBuildPlanTests {
         let plan = try MacroBuildPlan(graph: graph, buildOptions: makeBuildOptions())
 
         let expected: Set<PIFDependency> = hostUsesProduct
-            ? [.target("Plugin"), .product("Shared"), .target("Support")]
+            ? [.target("Plugin"), .product("Shared", package: "support-package"), .target("Support")]
             : [.target("Plugin"), .target("Shared")]
         #expect(plan.hostOnlyDependencies["Client"] == expected)
-        #expect(plan.hostOnlyProductDependencies["PublicClient"] == expected)
+        #expect(plan.hostOnlyProductDependencies[.product("PublicClient", package: "example-package")] == expected)
     }
 
     @Test("Product cleanup uses its actual modules and preserves shared runtime dependencies", arguments: [false, true])
@@ -56,7 +56,7 @@ struct MacroBuildPlanTests {
         #expect(plan.hostOnlyDependencies["Declarations"] == [.target("Plugin"), .target("HostSupport")])
         let expected: Set<PIFDependency> = sharesRuntimeDependency
             ? [.target("Plugin")] : [.target("Plugin"), .target("HostSupport")]
-        #expect(plan.hostOnlyProductDependencies == ["PublicDeclarations": expected])
+        #expect(plan.hostOnlyProductDependencies == [.product("PublicDeclarations", package: "example-package"): expected])
     }
 
     @Test("Public macros are loaded through enabled transitive target and product dependencies", arguments: [false, true])

@@ -28,11 +28,11 @@ struct MacroDependencyTests {
               {"targetReference":"\(pluginGUID)"},{"targetReference":"\(otherTargetGUID)"},{"targetReference":"\(otherProductGUID)"}]}]}}
         ]
         """
-        let hostDependencies: Set<PIFDependency> = [.target("Plugin"), hostIsProduct ? .product("Shared") : .target("Shared")]
+        let hostDependencies: Set<PIFDependency> = [.target("Plugin"), hostIsProduct ? .product("Shared", package: "shared") : .target("Shared")]
         let manipulator = try PIFManipulator(jsonData: Data(input.utf8))
 
         manipulator.removeHostMacroDependencies(
-            ["Client": hostDependencies], productDependencies: ["PublicClient": hostDependencies]
+            ["Client": hostDependencies], productDependencies: [.product("PublicClient", package: "client"): hostDependencies]
         )
 
         let output = try JSONSerialization.jsonObject(with: manipulator.dump()) as? [[String: Any]]
@@ -60,8 +60,10 @@ struct MacroDependencyTests {
         """
         let manipulator = try PIFManipulator(jsonData: Data(input.utf8))
         manipulator.removeHostMacroDependencies(
-            ["Library": [.target("Plugin"), .product("SwiftSyntax")]],
-            productDependencies: ["PublicDeclarations": [.target("Plugin"), .product("SwiftSyntax")]]
+            ["Library": [.target("Plugin"), .product("SwiftSyntax", package: "swift-syntax")]],
+            productDependencies: [
+                .product("PublicDeclarations", package: "declarations"): [.target("Plugin"), .product("SwiftSyntax", package: "swift-syntax")],
+            ]
         )
         let output = try JSONSerialization.jsonObject(with: manipulator.dump()) as? [[String: Any]]
         let library = try #require(output?.last?["contents"] as? [String: Any])
@@ -73,5 +75,30 @@ struct MacroDependencyTests {
         let phases = try #require(product["buildPhases"] as? [[String: Any]])
         let buildFiles = try #require(phases.first?["buildFiles"] as? [[String: Any]])
         #expect(buildFiles.compactMap { $0["targetReference"] as? String } == ["framework"])
+    }
+
+    @Test("Host cleanup matches product GUIDs qualified by package")
+    func removesPackageQualifiedProductReference() throws {
+        let input = """
+        [
+          {"type":"target","contents":{"name":"Client","guid":"PACKAGE-TARGET:Client","dependencies":[
+            {"guid":"PACKAGE-PRODUCT:my_package_Shared.Shared"},
+            {"guid":"PACKAGE-PRODUCT:other_package_Shared.Shared"},
+            {"guid":"PACKAGE-PRODUCT:my_package_SharedExtra.SharedExtra"},
+            {"guid":"PACKAGE-PRODUCT:my_package_ExtraShared.ExtraShared"}]}}
+        ]
+        """
+        let manipulator = try PIFManipulator(jsonData: Data(input.utf8))
+
+        manipulator.removeHostMacroDependencies(["Client": [.product("Shared", package: "my_package")]])
+
+        let output = try JSONSerialization.jsonObject(with: manipulator.dump()) as? [[String: Any]]
+        let client = try #require(output?.first?["contents"] as? [String: Any])
+        let dependencies = try #require(client["dependencies"] as? [[String: Any]])
+        #expect(dependencies.compactMap { $0["guid"] as? String } == [
+            "PACKAGE-PRODUCT:other_package_Shared.Shared",
+            "PACKAGE-PRODUCT:my_package_SharedExtra.SharedExtra",
+            "PACKAGE-PRODUCT:my_package_ExtraShared.ExtraShared",
+        ])
     }
 }
