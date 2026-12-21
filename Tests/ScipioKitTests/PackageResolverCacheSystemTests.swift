@@ -233,6 +233,27 @@ struct PackageResolverCacheSystemTests {
         #expect(await writableCache.caches[originHash]?.map(\.path) == [current.path])
     }
 
+    @Test(.temporaryDirectory)
+    func consumerOnlyDiskCacheKeepsUnsupportedSnapshot() async throws {
+        let directory = TemporaryDirectory.url
+        let originHash = "unsupported-cache"
+        let fileURL = directory.appendingPathComponent("ResolvedPackages_\(originHash).json")
+        let snapshot = Data(#"{"formatVersion":99,"modules":[],"products":[],"packages":[]}"#.utf8)
+        try fileSystem.writeFileContents(fileURL, data: snapshot)
+
+        let cacheSystem = PackageResolver.CacheSystem(
+            fileSystem: fileSystem,
+            packageLocator: PackageLocation(packageDirectory: directory),
+            cachePolicies: [.init(storage: .localDisk(baseURL: directory), actors: [.consumer])]
+        )
+        let result = await cacheSystem.restoreCacheIfPossible(for: originHash, validating: { $0 })
+        guard case .noCache = result else {
+            Issue.record("Expected an unsupported cache miss")
+            return
+        }
+        #expect(try fileSystem.readFileContents(fileURL) == snapshot)
+    }
+
     enum CachePolicyKind: Sendable {
         case project
         case localDisk
@@ -304,7 +325,7 @@ extension [PackageResolverCacheSystemTests.CachePolicyEntry] {
         fileSystem: some FileSystem,
     ) async throws -> Bool {
         try await asyncAllSatisfy {
-            try await $0.cachePolicy.storage
+            try await $0.cachePolicy
                 .buildStorage(packageLocator: packageLocator, fileSystem: fileSystem)
                 .existsValidCache(for: originHash)
         }

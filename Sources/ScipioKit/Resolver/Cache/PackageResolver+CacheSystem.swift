@@ -196,7 +196,7 @@ extension [Runner.Options.ResolvedPackagesCachePolicy] {
     ) -> [(storage: any ResolvedPackagesCacheStorage, isProducer: Bool)] {
         reduce(into: []) { result, cachePolicy in
             if cachePolicy.actors.contains(actor) {
-                let storage = cachePolicy.storage.buildStorage(packageLocator: packageLocator, fileSystem: fileSystem)
+                let storage = cachePolicy.buildStorage(packageLocator: packageLocator, fileSystem: fileSystem)
                 result.append((storage, cachePolicy.actors.contains(.producer)))
             }
         }
