@@ -93,66 +93,6 @@ actor PackageResolver {
         )
     }
 
-    private static func validateCachedPackages(
-        _ packages: [ResolvedPackage],
-        against currentPackages: [DependencyPackage.ID: DependencyPackage],
-        pins: [Pin.ID: Pin]
-    ) -> (
-        allPackages: [PackageID: ResolvedPackage],
-        allModules: Set<ResolvedModule>
-    )? {
-        func canonicalPath(_ path: String) -> String {
-            URL(filePath: path)
-                .standardizedFileURL
-                .resolvingSymlinksInPath()
-                .path(percentEncoded: false)
-        }
-
-        for package in packages {
-            let identity = package.id.packageIdentity
-            guard let currentPackage = currentPackages[identity],
-                  package.path == currentPackage.path || canonicalPath(package.path) == canonicalPath(currentPackage.path) else {
-                logger.info("Discarding resolved packages whose path for \(identity) no longer matches the SwiftPM dependency tree.")
-                return nil
-            }
-        }
-
-        guard packages.allSatisfy({ $0.pinState == pins[$0.id.packageIdentity]?.state }) else {
-            logger.info("Discarding resolved packages whose pins no longer match Package.resolved.")
-            return nil
-        }
-
-        let allPackages = packages.reduce(into: [PackageID: ResolvedPackage]()) { partialResult, resolvedPackage in
-            partialResult[resolvedPackage.id] = resolvedPackage
-        }
-        var allModules: Set<ResolvedModule> = []
-        var pending = packages.flatMap { $0.targets + $0.products.flatMap(\.modules) }
-        while let module = pending.popLast() {
-            guard allModules.insert(module).inserted else { continue }
-            pending.append(contentsOf: (module.dependencies + module.pluginDependencies).flatMap(\.modules))
-        }
-
-        if Self.containsStaleSystemModule(in: allModules) {
-            logger.warning(
-                "⚠️ Discarding a resolved packages cache written without system-library support",
-                metadata: .color(.yellow)
-            )
-            return nil
-        }
-
-        return (allPackages: allPackages, allModules: allModules)
-    }
-
-    // Whether any system module was resolved without system-library support: caches written
-    // before it carry a wrong module type, and packaging from them would produce empty frameworks.
-    static func containsStaleSystemModule(in modules: some Collection<ResolvedModule>) -> Bool {
-        modules.contains { module in
-            guard module.underlying.type == .system else { return false }
-            if case .system = module.resolvedModuleType { return false }
-            return true
-        }
-    }
-
     /// Resolve a manifest into a concrete ResolvedPackage with modules and products.
     private func resolve(manifest: Manifest) async throws -> ResolvedPackage {
         let dependencyPackage = resolveDependencyPackage(for: manifest)
@@ -491,6 +431,68 @@ actor PackageResolver {
 
     private func shouldBuild(_ target: Target.TargetKind) -> Bool {
         target == .regular || target == .binary || target == .macro
+    }
+}
+
+extension PackageResolver {
+    private static func validateCachedPackages(
+        _ packages: [ResolvedPackage],
+        against currentPackages: [DependencyPackage.ID: DependencyPackage],
+        pins: [Pin.ID: Pin]
+    ) -> (
+        allPackages: [PackageID: ResolvedPackage],
+        allModules: Set<ResolvedModule>
+    )? {
+        func canonicalPath(_ path: String) -> String {
+            URL(filePath: path)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .path(percentEncoded: false)
+        }
+
+        for package in packages {
+            let identity = package.id.packageIdentity
+            guard let currentPackage = currentPackages[identity],
+                  package.path == currentPackage.path || canonicalPath(package.path) == canonicalPath(currentPackage.path) else {
+                logger.info("Discarding resolved packages whose path for \(identity) no longer matches the SwiftPM dependency tree.")
+                return nil
+            }
+        }
+
+        guard packages.allSatisfy({ $0.pinState == pins[$0.id.packageIdentity]?.state }) else {
+            logger.info("Discarding resolved packages whose pins no longer match Package.resolved.")
+            return nil
+        }
+
+        let allPackages = packages.reduce(into: [PackageID: ResolvedPackage]()) { partialResult, resolvedPackage in
+            partialResult[resolvedPackage.id] = resolvedPackage
+        }
+        var allModules: Set<ResolvedModule> = []
+        var pending = packages.flatMap { $0.targets + $0.products.flatMap(\.modules) }
+        while let module = pending.popLast() {
+            guard allModules.insert(module).inserted else { continue }
+            pending.append(contentsOf: (module.dependencies + module.pluginDependencies).flatMap(\.modules))
+        }
+
+        if Self.containsStaleSystemModule(in: allModules) {
+            logger.warning(
+                "⚠️ Discarding a resolved packages cache written without system-library support",
+                metadata: .color(.yellow)
+            )
+            return nil
+        }
+
+        return (allPackages: allPackages, allModules: allModules)
+    }
+
+    // Whether any system module was resolved without system-library support: caches written
+    // before it carry a wrong module type, and packaging from them would produce empty frameworks.
+    static func containsStaleSystemModule(in modules: some Collection<ResolvedModule>) -> Bool {
+        modules.contains { module in
+            guard module.underlying.type == .system else { return false }
+            if case .system = module.resolvedModuleType { return false }
+            return true
+        }
     }
 }
 

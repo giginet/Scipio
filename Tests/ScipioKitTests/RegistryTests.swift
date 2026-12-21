@@ -224,7 +224,8 @@ private struct RegistryResolutionFixture: PackageLocator {
     let directoryKey: String
 
     var dependencyDirectory: URL {
-        packageDirectory.appendingPathComponent(".build/registry/downloads/\(directoryKey)/\(identity.replacingOccurrences(of: ".", with: "/"))/\(version)")
+        let identityPath = identity.replacingOccurrences(of: ".", with: "/")
+        return packageDirectory.appendingPathComponent(".build/registry/downloads/\(directoryKey)/\(identityPath)/\(version)")
     }
 
     init(at directory: URL, identity: String, version: String, registryURL: String, targetName: String, directoryKey: String = "registry") throws {
