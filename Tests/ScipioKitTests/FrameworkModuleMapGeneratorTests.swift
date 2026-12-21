@@ -147,12 +147,96 @@ framework module SysShim {
         #expect(!generatedModuleMapContents.contains("link framework \"HelperTool\""))
     }
 
+    @Test(.temporaryDirectory, arguments: [
+        (SDK.macOS, "MacFramework"),
+        (.macCatalyst, "CatalystFramework"),
+        (.iOS, "DeviceFramework"),
+        (.iOSSimulator, "SimulatorFramework"),
+        (.tvOS, "TVFramework"),
+        (.tvOSSimulator, "TVSimulatorFramework"),
+        (.watchOS, "WatchFramework"),
+        (.watchOSSimulator, "WatchSimulatorFramework"),
+        (.visionOS, "VisionFramework"),
+        (.visionOSSimulator, "VisionSimulatorFramework"),
+    ])
+    func generate_usesBinaryFrameworkName(sdk: SDK, expectedName: String) async throws {
+        let root = TemporaryDirectory.url
+        let artifact = root.appending(component: "Alias.xcframework")
+        let libraries: [[String: String]] = [
+            ["SupportedPlatform": "macos", "LibraryPath": "MacFramework.framework"],
+            ["SupportedPlatform": "macos", "LibraryPath": "MacFramework.framework"],
+            ["SupportedPlatform": "ios", "SupportedPlatformVariant": "maccatalyst", "LibraryPath": "CatalystFramework.framework"],
+            ["SupportedPlatform": "ios", "LibraryPath": "DeviceFramework.framework"],
+            ["SupportedPlatform": "ios", "SupportedPlatformVariant": "simulator", "LibraryPath": "SimulatorFramework.framework"],
+            ["SupportedPlatform": "tvos", "LibraryPath": "TVFramework.framework"],
+            ["SupportedPlatform": "tvos", "SupportedPlatformVariant": "simulator", "LibraryPath": "TVSimulatorFramework.framework"],
+            ["SupportedPlatform": "watchos", "LibraryPath": "WatchFramework.framework"],
+            ["SupportedPlatform": "watchos", "SupportedPlatformVariant": "simulator", "LibraryPath": "WatchSimulatorFramework.framework"],
+            ["SupportedPlatform": "xros", "LibraryPath": "VisionFramework.framework"],
+            ["SupportedPlatform": "xros", "SupportedPlatformVariant": "simulator", "LibraryPath": "VisionSimulatorFramework.framework"],
+        ]
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["AvailableLibraries": libraries], format: .xml, options: 0)
+        try fileSystem.writeFileContents(artifact.appending(component: "Info.plist"), data: plist)
+
+        let moduleMap = try await generateModuleMap(forBinaryArtifact: artifact, sdk: sdk)
+
+        #expect(moduleMap.contains("link framework \"\(expectedName)\""))
+        #expect(!moduleMap.contains("link framework \"Alias\""))
+    }
+
+    @Test(.temporaryDirectory, arguments: [
+        [["SupportedPlatform": "ios", "LibraryPath": "Actual.framework"]],
+        [["SupportedPlatform": "macos", "LibraryPath": "libActual.a"]],
+        [
+            ["SupportedPlatform": "macos", "LibraryPath": "First.framework"],
+            ["SupportedPlatform": "macos", "LibraryPath": "Second.framework"],
+        ],
+    ])
+    func generate_preservesBinaryTargetNameWhenFrameworkCannotBeDetermined(libraries: [[String: String]]) async throws {
+        let root = TemporaryDirectory.url
+        let artifact = root.appending(component: "Alias.xcframework")
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["AvailableLibraries": libraries], format: .xml, options: 0)
+        try fileSystem.writeFileContents(artifact.appending(component: "Info.plist"), data: plist)
+
+        let moduleMap = try await generateModuleMap(forBinaryArtifact: artifact)
+        #expect(moduleMap.contains("link framework \"Alias\""))
+    }
+
+    @Test(.temporaryDirectory)
+    func generate_preservesBinaryTargetNameWhenInfoPlistIsMissing() async throws {
+        let artifact = TemporaryDirectory.url.appending(component: "Alias.xcframework")
+        let moduleMap = try await generateModuleMap(forBinaryArtifact: artifact)
+        #expect(moduleMap.contains("link framework \"Alias\""))
+    }
+
+    @Test(.temporaryDirectory)
+    func generate_preservesBinaryTargetNameWhenInfoPlistIsInvalid() async throws {
+        let artifact = TemporaryDirectory.url.appending(component: "Alias.xcframework")
+        try fileSystem.writeFileContents(artifact.appending(component: "Info.plist"), data: Data("invalid".utf8))
+
+        let moduleMap = try await generateModuleMap(forBinaryArtifact: artifact)
+        #expect(moduleMap.contains("link framework \"Alias\""))
+    }
+
+    private func generateModuleMap(forBinaryArtifact artifact: URL, sdk: SDK = .macOS) async throws -> String {
+        let root = artifact.deletingLastPathComponent()
+        let binary = try ResolvedGraphFixtures.resolvedModule(
+            name: "Alias", targetType: "binary", resolvedModuleType: .binary(.local(artifact))
+        )
+        let target = try ResolvedGraphFixtures.resolvedModule(name: "MyTarget", dependencies: [.module(binary, conditions: [])])
+        return try await generateModuleMap(
+            for: root, moduleName: "MyTarget", keepPublicHeadersStructure: false,
+            outputDirectory: root, resolvedTarget: target, sdk: sdk
+        )
+    }
+
     private func generateModuleMap(
         for packageDirectory: URL,
         moduleName: String,
         keepPublicHeadersStructure: Bool,
         outputDirectory: URL,
-        resolvedTarget overrideResolvedTarget: ResolvedModule? = nil
+        resolvedTarget overrideResolvedTarget: ResolvedModule? = nil,
+        sdk: SDK = .macOS
     ) async throws -> String {
         let packageLocator = PackageLocatorMock(packageDirectory: outputDirectory)
         let generator = FrameworkModuleMapGenerator(
@@ -174,7 +258,7 @@ framework module SysShim {
         }
         let generatedModuleMapPath = try generator.generate(
             resolvedTarget: resolvedTarget,
-            sdk: SDK.macOS,
+            sdk: sdk,
             keepPublicHeadersStructure: keepPublicHeadersStructure
         )
 
