@@ -97,7 +97,7 @@ extension PackageResolver {
                     )
                     await shareResolvedPackages(
                         packages, for: cacheKey, to: storages,
-                        excluding: storage, replacing: rejectedStorageIndices
+                        excluding: index, replacing: rejectedStorageIndices
                     )
                     return .restored(restored)
                 } catch {
@@ -124,12 +124,13 @@ extension PackageResolver {
             _ resolvedPackages: [ResolvedPackage],
             for cacheKey: String,
             to storages: [(storage: any ResolvedPackagesCacheStorage, isProducer: Bool)],
-            excluding source: any ResolvedPackagesCacheStorage,
+            excluding sourceIndex: Int,
             replacing rejectedStorageIndices: Set<Int>
         ) async {
+            let source = storages[sourceIndex].storage
             await storages.enumerated().asyncForEach(numberOfConcurrentTasks: Self.defaultParallelNumber) { index, entry in
                 let storage = entry.storage
-                guard entry.isProducer, !areStoragesEqual(storage, source) else { return }
+                guard entry.isProducer, index != sourceIndex, !areStoragesEqual(storage, source) else { return }
                 do {
                     if !rejectedStorageIndices.contains(index), try await storage.existsValidCache(for: cacheKey) {
                         return
@@ -163,8 +164,8 @@ extension PackageResolver {
                 return lhsLocal == rhsLocal
             }
 
-            // For reference types (actors, classes), use ObjectIdentifier comparison
-            return ObjectIdentifier(lhs as AnyObject) == ObjectIdentifier(rhs as AnyObject)
+            // Reference comparison keeps both bridged objects alive.
+            return (lhs as AnyObject) === (rhs as AnyObject)
         }
 
         struct CombinedErrors: LocalizedError {

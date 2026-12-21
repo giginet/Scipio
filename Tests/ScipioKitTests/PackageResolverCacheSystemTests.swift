@@ -169,7 +169,9 @@ struct PackageResolverCacheSystemTests {
         let cacheSystem = PackageResolver.CacheSystem(
             fileSystem: fileSystem,
             packageLocator: PackageLocation(packageDirectory: packageURL),
-            cachePolicies: storages.map { .init(storage: .custom($0), actors: [.producer, .consumer]) }
+            cachePolicies: storages.map {
+                .init(storage: .custom(ValueCacheStorage(storage: $0)), actors: [.producer, .consumer])
+            }
         )
         let result = await cacheSystem.restoreCacheIfPossible(for: originHash) { packages in
             packages.first?.path == current.path ? packages : nil
@@ -404,6 +406,22 @@ private actor InMemoryCacheStorage: ResolvedPackagesCacheStorage {
 
     enum Error: Swift.Error {
         case noCache
+    }
+}
+
+private struct ValueCacheStorage: ResolvedPackagesCacheStorage {
+    let storage: InMemoryCacheStorage
+
+    func existsValidCache(for originHash: String) async throws -> Bool {
+        try await storage.existsValidCache(for: originHash)
+    }
+
+    func fetchResolvedPackages(for originHash: String) async throws -> [ResolvedPackage] {
+        try await storage.fetchResolvedPackages(for: originHash)
+    }
+
+    func cacheResolvedPackages(_ packages: [ResolvedPackage], for originHash: String) async throws {
+        try await storage.cacheResolvedPackages(packages, for: originHash)
     }
 }
 
