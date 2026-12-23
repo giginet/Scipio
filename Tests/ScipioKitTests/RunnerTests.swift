@@ -19,6 +19,7 @@ private let clangPackageWithInterdependentHeadersPath = fixturePath.appendingPat
 private let packageWithSystemLibraryTargetPath = fixturePath.appendingPathComponent("PackageWithSystemLibraryTarget")
 private let packageWithStandaloneExecutableTargetPath = fixturePath.appendingPathComponent("PackageWithStandaloneExecutableTarget")
 private let packageWithSameNamedDynamicProductPath = fixturePath.appendingPathComponent("PackageWithSameNamedDynamicProduct")
+private let packageWithHyphenatedTargetNamePath = fixturePath.appendingPathComponent("PackageWithHyphenatedTargetName")
 
 private struct InfoPlist: Decodable {
     var bundleVersion: String
@@ -402,6 +403,30 @@ final class RunnerTests: XCTestCase {
         XCTAssertFalse(
             fileManager.fileExists(atPath: frameworkOutputDir.appendingPathComponent("HelperTool.xcframework").path),
             "HelperTool.xcframework should not be produced for a pruned executable target"
+        )
+    }
+
+    // The target `My-Library` has the module name `My_Library`. The build writes `My_Library.framework.dSYM`,
+    // so the dSYM is missing from the XCFramework if it's looked up by the target name.
+    func testBuildXCFrameworkWithDebugSymbolsForHyphenatedTargetName() async throws {
+        let runner = Runner(
+            mode: .createPackage,
+            options: .init(
+                baseBuildOptions: .init(isSimulatorSupported: false, isDebugSymbolsEmbedded: true),
+                shouldOnlyUseVersionsFromResolvedFile: true
+            )
+        )
+        do {
+            try await runner.run(packageDirectory: packageWithHyphenatedTargetNamePath,
+                                 frameworkOutputDir: .custom(frameworkOutputDir))
+        } catch {
+            XCTFail("Build should be succeeded. \(error.localizedDescription)")
+        }
+
+        let dSYMPath = frameworkOutputDir.appendingPathComponent("My_Library.xcframework/ios-arm64/dSYMs/My_Library.framework.dSYM")
+        XCTAssertTrue(
+            fileManager.fileExists(atPath: dSYMPath.appendingPathComponent("Contents/Resources/DWARF/My_Library").path),
+            "My_Library.xcframework should contain a DWARF file in its dSYM"
         )
     }
 
