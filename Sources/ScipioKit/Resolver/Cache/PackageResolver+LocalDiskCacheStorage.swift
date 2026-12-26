@@ -5,13 +5,8 @@ import struct UniformTypeIdentifiers.UTType
 
 extension PackageResolver {
     struct LocalDiskCacheStorage: ResolvedPackagesCacheStorage {
-        private let jsonDecoder = JSONDecoder()
-        private let jsonEncoder: JSONEncoder = {
-            let encoder = JSONEncoder()
-            // Sorted keys give identical bytes for identical input.
-            encoder.outputFormatting = [.sortedKeys]
-            return encoder
-        }()
+        private let resolvedPackagesDecoder = ResolvedPackagesDecoder()
+        private let resolvedPackagesEncoder = ResolvedPackagesEncoder()
         private let baseURL: URL?
         private let fileSystem: any FileSystem
 
@@ -60,8 +55,7 @@ extension PackageResolver {
         private func loadRestorablePackages(from cacheFileURL: URL) throws -> [ResolvedPackage]? {
             let data = try fileSystem.readFileContents(cacheFileURL)
             do {
-                let snapshot = try jsonDecoder.decode(ResolvedPackagesSnapshot.self, from: data)
-                return try snapshot.restoreResolvedPackages()
+                return try resolvedPackagesDecoder.decode(data)
             } catch {
                 let cacheFilePath = cacheFileURL.path(percentEncoded: false)
                 logger.warning(
@@ -82,7 +76,7 @@ extension PackageResolver {
 
         func cacheResolvedPackages(_ resolvedPackages: [ResolvedPackage], for originHash: String) async throws {
             let cacheFileURL = try resolveCacheFile(from: originHash)
-            let data = try jsonEncoder.encode(ResolvedPackagesSnapshot(resolvedPackages: resolvedPackages))
+            let data = try resolvedPackagesEncoder.encode(resolvedPackages)
             try fileSystem.writeFileContents(cacheFileURL, data: data)
         }
 
