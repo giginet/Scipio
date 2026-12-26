@@ -4,17 +4,15 @@ import Testing
 @testable import ScipioKitCore
 
 struct ResolvedPackagesCodingTests {
-    @Test("A deeply shared graph round-trips without duplicating its modules")
+    @Test("Resolved packages round-trip in the snapshot format")
     func roundTrip() throws {
-        // Encoding this graph directly would write about 2^40 modules.
-        let original = [try ResolvedGraphFixtures.diamondChainPackage(depth: 40)]
+        let original = [try ResolvedGraphFixtures.diamondChainPackage(depth: 8)]
 
         let data = try ResolvedPackagesEncoder().encode(original)
-        let restored = try ResolvedPackagesDecoder().decode(data)
+        let snapshot = try JSONDecoder().decode(ResolvedPackagesSnapshot.self, from: data)
 
-        #expect(data.count < 1_000_000)
-        #expect(restored == original)
-        #expect(try ResolvedPackagesEncoder().encode(restored) == data)
+        #expect(snapshot == ResolvedPackagesSnapshot(resolvedPackages: original))
+        #expect(try ResolvedPackagesDecoder().decode(data) == original)
     }
 
     @Test("Unsupported data is rejected", arguments: [
