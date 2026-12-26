@@ -9,6 +9,7 @@ extension PackageResolver {
         private let resolvedPackagesEncoder = ResolvedPackagesEncoder()
         private let baseURL: URL?
         private let fileSystem: any FileSystem
+        private let allowsCleanup: Bool
 
         var displayName: String {
             let cacheURLDescription = (try? buildBaseURL().path(percentEncoded: false)) ?? "unavailable"
@@ -24,9 +25,11 @@ extension PackageResolver {
         init(
             baseURL: URL?,
             fileSystem: some FileSystem = LocalFileSystem.default,
+            allowsCleanup: Bool = true
         ) {
             self.baseURL = baseURL
             self.fileSystem = fileSystem
+            self.allowsCleanup = allowsCleanup
         }
 
         /// Restorability is part of validity: the share step in `CacheSystem`
@@ -43,25 +46,25 @@ extension PackageResolver {
         func fetchResolvedPackages(for originHash: String) async throws -> [ResolvedPackage] {
             let cacheFileURL = try resolveCacheFile(from: originHash)
             guard fileSystem.exists(cacheFileURL) else {
-                // If the originHash differs between the current Package.resolved and the cached one, delete it
-                try? fileSystem.removeFileTree(cacheFileURL.deletingLastPathComponent())
                 return []
             }
 
             return try loadRestorablePackages(from: cacheFileURL) ?? []
         }
 
-        /// Returns restored packages, or discards an unsupported/corrupted cache and returns nil.
+        /// Returns restored packages and optionally removes unsupported or corrupted caches.
         private func loadRestorablePackages(from cacheFileURL: URL) throws -> [ResolvedPackage]? {
             let data = try fileSystem.readFileContents(cacheFileURL)
             do {
                 return try resolvedPackagesDecoder.decode(data)
             } catch {
                 let cacheFilePath = cacheFileURL.path(percentEncoded: false)
+                let action = allowsCleanup ? "Discarding" : "Ignoring"
                 logger.warning(
-                    "⚠️ Discarding a resolved packages cache in an unsupported format at \(cacheFilePath): \(error)",
+                    "⚠️ \(action) a resolved packages cache in an unsupported format at \(cacheFilePath): \(error)",
                     metadata: .color(.yellow)
                 )
+                guard allowsCleanup else { return nil }
                 do {
                     try fileSystem.removeFileTree(cacheFileURL)
                 } catch {

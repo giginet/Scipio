@@ -61,7 +61,7 @@ struct PackageResolverCacheSystemTests {
             cachePolicies: entries.map(\.cachePolicy)
         )
 
-        let result = await cacheSystem.restoreCacheIfPossible(for: originHash)
+        let result = await cacheSystem.restoreCacheIfPossible(for: originHash, validating: { $0 })
 
         switch result {
         case .restored, .failed:
@@ -91,7 +91,7 @@ struct PackageResolverCacheSystemTests {
         )
 
         await cacheSystem.cacheResolvedPackages(testContext.resolvedPackages, for: originHash)
-        let result = await cacheSystem.restoreCacheIfPossible(for: originHash)
+        let result = await cacheSystem.restoreCacheIfPossible(for: originHash, validating: { $0 })
 
         switch result {
         case .restored(let resolvedPackages):
@@ -128,7 +128,7 @@ struct PackageResolverCacheSystemTests {
         projectCacheEntry.cleanup(fileSystem)
         localDiskCacheEntry.cleanup(fileSystem)
 
-        let result = await cacheSystem.restoreCacheIfPossible(for: originHash)
+        let result = await cacheSystem.restoreCacheIfPossible(for: originHash, validating: { $0 })
 
         #expect(
             try await [projectCacheEntry, localDiskCacheEntry].allHaveValidCache(
@@ -146,6 +146,114 @@ struct PackageResolverCacheSystemTests {
         case .failed(let localizedError):
             Issue.record("Should have returned a cache, but instead got a failure with error: \(localizedError)")
         }
+    }
+
+    @Test(arguments: [true, false])
+    func sharesOnlyValidatedResolvedPackages(hasLaterValidCache: Bool) async throws {
+        let originHash = "stable-origin-hash"
+        let current = try ResolvedGraphFixtures.package(targets: [])
+        var stale = current
+        stale.path += "-previous"
+
+        let rejectedStorage = InMemoryCacheStorage()
+        let validStorage = InMemoryCacheStorage()
+        let missingStorage = InMemoryCacheStorage()
+        let laterStorage = InMemoryCacheStorage()
+        try await rejectedStorage.cacheResolvedPackages([stale], for: originHash)
+        try await validStorage.cacheResolvedPackages([current], for: originHash)
+        try await laterStorage.cacheResolvedPackages([stale], for: originHash)
+
+        let storages = hasLaterValidCache
+            ? [rejectedStorage, validStorage, missingStorage, laterStorage]
+            : [rejectedStorage, missingStorage]
+        let cacheSystem = PackageResolver.CacheSystem(
+            fileSystem: fileSystem,
+            packageLocator: PackageLocation(packageDirectory: packageURL),
+            cachePolicies: storages.map {
+                .init(storage: .custom(ValueCacheStorage(storage: $0)), actors: [.producer, .consumer])
+            }
+        )
+        let result = await cacheSystem.restoreCacheIfPossible(for: originHash) { packages in
+            packages.first?.path == current.path ? packages : nil
+        }
+
+        if hasLaterValidCache {
+            guard case let .restored(packages) = result else {
+                Issue.record("Expected the later valid cache")
+                return
+            }
+            #expect(packages.map(\.path) == [current.path])
+            #expect(await rejectedStorage.caches[originHash]?.map(\.path) == [current.path])
+            #expect(await missingStorage.caches[originHash]?.map(\.path) == [current.path])
+            #expect(await laterStorage.caches[originHash]?.map(\.path) == [stale.path])
+            #expect(await laterStorage.fetchCount == 0)
+        } else {
+            guard case .noCache = result else {
+                Issue.record("Expected a cache miss")
+                return
+            }
+            #expect(await missingStorage.caches[originHash] == nil)
+        }
+    }
+
+    @Test
+    func sharesResolvedPackagesOnlyWithWritableCaches() async throws {
+        let originHash = "stable-origin-hash"
+        let current = try ResolvedGraphFixtures.package(targets: [])
+        var stale = current
+        stale.path += "-previous"
+
+        let staleConsumer = InMemoryCacheStorage()
+        let emptyConsumer = InMemoryCacheStorage()
+        let validConsumer = InMemoryCacheStorage()
+        let writableCache = InMemoryCacheStorage()
+        try await staleConsumer.cacheResolvedPackages([stale], for: originHash)
+        try await validConsumer.cacheResolvedPackages([current], for: originHash)
+
+        let cacheSystem = PackageResolver.CacheSystem(
+            fileSystem: fileSystem,
+            packageLocator: PackageLocation(packageDirectory: packageURL),
+            cachePolicies: [
+                .init(storage: .custom(staleConsumer), actors: [.consumer]),
+                .init(storage: .custom(emptyConsumer), actors: [.consumer]),
+                .init(storage: .custom(validConsumer), actors: [.consumer]),
+                .init(storage: .custom(writableCache), actors: [.consumer, .producer]),
+            ]
+        )
+        let result = await cacheSystem.restoreCacheIfPossible(for: originHash) { packages in
+            packages.first?.path == current.path ? packages : nil
+        }
+
+        guard case let .restored(packages) = result else {
+            Issue.record("Expected the later valid cache")
+            return
+        }
+        #expect(packages.map(\.path) == [current.path])
+        #expect(await staleConsumer.fetchCount == 1)
+        #expect(await staleConsumer.caches[originHash]?.map(\.path) == [stale.path])
+        #expect(await emptyConsumer.caches[originHash] == nil)
+        #expect(await writableCache.caches[originHash]?.map(\.path) == [current.path])
+    }
+
+    @Test(.temporaryDirectory)
+    func consumerOnlyDiskCacheKeepsUnsupportedSnapshot() async throws {
+        let directory = TemporaryDirectory.url
+        let originHash = "unsupported-cache"
+        let fileURL = directory.appendingPathComponent("ResolvedPackages_\(originHash).json")
+        let snapshot = Data(#"{"formatVersion":99,"modules":[],"products":[],"packages":[]}"#.utf8)
+        try fileSystem.writeFileContents(fileURL, data: snapshot)
+
+        let cacheSystem = PackageResolver.CacheSystem(
+            fileSystem: fileSystem,
+            packageLocator: PackageLocation(packageDirectory: directory),
+            cachePolicies: [.init(storage: .localDisk(baseURL: directory), actors: [.consumer])]
+        )
+        let result = await cacheSystem.restoreCacheIfPossible(for: originHash, validating: { $0 })
+        guard case .noCache = result else {
+            Issue.record("Expected an unsupported cache miss")
+            return
+        }
+        #expect(try fileSystem.readFileContents(fileURL) == snapshot)
     }
 
     enum CachePolicyKind: Sendable {
@@ -219,7 +327,7 @@ extension [PackageResolverCacheSystemTests.CachePolicyEntry] {
         fileSystem: some FileSystem,
     ) async throws -> Bool {
         try await asyncAllSatisfy {
-            try await $0.cachePolicy.storage
+            try await $0.cachePolicy
                 .buildStorage(packageLocator: packageLocator, fileSystem: fileSystem)
                 .existsValidCache(for: originHash)
         }
@@ -278,12 +386,14 @@ fileprivate extension TestTrait where Self == SharedResolvedPackagesTrait {
 /// In-memory implementation of resolved packages cache storage for testing.
 private actor InMemoryCacheStorage: ResolvedPackagesCacheStorage {
     var caches: [String: [ScipioKitCore.ResolvedPackage]] = [:]
+    private(set) var fetchCount = 0
 
     func existsValidCache(for originHash: String) async throws -> Bool {
         caches[originHash] != nil
     }
 
     func fetchResolvedPackages(for originHash: String) async throws -> [ScipioKitCore.ResolvedPackage] {
+        fetchCount += 1
         guard let cache = caches[originHash] else {
             throw Error.noCache
         }
@@ -296,6 +406,22 @@ private actor InMemoryCacheStorage: ResolvedPackagesCacheStorage {
 
     enum Error: Swift.Error {
         case noCache
+    }
+}
+
+private struct ValueCacheStorage: ResolvedPackagesCacheStorage {
+    let storage: InMemoryCacheStorage
+
+    func existsValidCache(for originHash: String) async throws -> Bool {
+        try await storage.existsValidCache(for: originHash)
+    }
+
+    func fetchResolvedPackages(for originHash: String) async throws -> [ResolvedPackage] {
+        try await storage.fetchResolvedPackages(for: originHash)
+    }
+
+    func cacheResolvedPackages(_ packages: [ResolvedPackage], for originHash: String) async throws {
+        try await storage.cacheResolvedPackages(packages, for: originHash)
     }
 }
 

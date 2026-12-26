@@ -27,6 +27,19 @@ struct LocalDiskCacheStorageFormatTests {
         #expect(try fileSystem.readFileContents(cacheFileURL(in: baseURL)) == originalBytes)
     }
 
+    @Test("A missing snapshot leaves other cached graphs in place")
+    func missingSnapshotPreservesOtherCaches() async throws {
+        let (storage, baseURL) = makeStorage()
+        defer { try? fileSystem.removeFileTree(baseURL) }
+
+        let packages = [try ResolvedGraphFixtures.package(targets: [])]
+        try await storage.cacheResolvedPackages(packages, for: originHash)
+
+        let missing = try await storage.fetchResolvedPackages(for: "missing-origin")
+        #expect(missing.isEmpty)
+        #expect(try await storage.existsValidCache(for: originHash))
+    }
+
     @Test("A cache file in the legacy format is treated as a miss and deleted")
     func legacyFormatIsTreatedAsMiss() async throws {
         let (storage, baseURL) = makeStorage()

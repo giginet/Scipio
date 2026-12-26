@@ -254,23 +254,6 @@ extension Runner {
                 case localDisk(baseURL: URL? = nil)
                 case project
                 case custom(any ResolvedPackagesCacheStorage)
-
-                func buildStorage(
-                    packageLocator: some PackageLocator,
-                    fileSystem: some FileSystem
-                ) -> any ResolvedPackagesCacheStorage {
-                    switch self {
-                    case .localDisk(let baseURL):
-                        PackageResolver.LocalDiskCacheStorage(baseURL: baseURL, fileSystem: fileSystem)
-                    case .project:
-                        PackageResolver.LocalDiskCacheStorage(
-                            baseURL: packageLocator.resolvedPackagesCacheDirectory,
-                            fileSystem: fileSystem
-                        )
-                    case .custom(let resolvedPackagesCacheStorage):
-                        resolvedPackagesCacheStorage
-                    }
-                }
             }
 
             public let storage: StorageType
@@ -279,6 +262,26 @@ extension Runner {
             public init(storage: StorageType, actors: Set<CacheActorKind>) {
                 self.storage = storage
                 self.actors = actors
+            }
+
+            func buildStorage(
+                packageLocator: some PackageLocator,
+                fileSystem: some FileSystem
+            ) -> any ResolvedPackagesCacheStorage {
+                let baseURL: URL?
+                switch storage {
+                case .localDisk(let customBaseURL):
+                    baseURL = customBaseURL
+                case .project:
+                    baseURL = packageLocator.resolvedPackagesCacheDirectory
+                case .custom(let storage):
+                    return storage
+                }
+                return PackageResolver.LocalDiskCacheStorage(
+                    baseURL: baseURL,
+                    fileSystem: fileSystem,
+                    allowsCleanup: actors.contains(.producer)
+                )
             }
 
             /// The cache policy that treats resolved packages under the project’s output directory (e.g. .build/scipio/ResolvedPackages/) as valid caches.

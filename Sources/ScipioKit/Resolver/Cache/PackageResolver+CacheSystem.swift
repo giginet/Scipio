@@ -1,5 +1,6 @@
 import Foundation
 import AsyncOperations
+import CryptoKit
 import ScipioKitCore
 import CacheStorage
 
@@ -21,24 +22,45 @@ extension PackageResolver {
             self.cachePolicies = cachePolicies
         }
 
+        static func cacheKey(for packageResolved: PackageResolved?) -> String? {
+            guard let packageResolved, let originHash = packageResolved.originHash else { return nil }
+
+            struct KeyInput: Encodable {
+                let originHash: String
+                let pins: [Pin]
+            }
+
+            let input = KeyInput(
+                originHash: originHash,
+                pins: packageResolved.pins.sorted { $0.identity < $1.identity }
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let data = try? encoder.encode(input) else { return nil }
+
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return "v2-\(digest)"
+        }
+
         /// Stores resolved packages to configured cache storages.
         func cacheResolvedPackages(
             _ resolvedPackages: [ResolvedPackage],
-            for originHash: String
+            for cacheKey: String
         ) async {
             let storages = cachePolicies.storages(for: .producer, packageLocator: packageLocator, fileSystem: fileSystem)
             guard !storages.isEmpty else { return }
 
-            await storages.asyncForEach(numberOfConcurrentTasks: Self.defaultParallelNumber) { storage in
+            await storages.asyncForEach(numberOfConcurrentTasks: Self.defaultParallelNumber) { storage, _ in
                 logger.info("🚀 Cache resolved packages to cache storage: \(storage.displayName)")
-                await self.cacheResolvedPackages(resolvedPackages, for: originHash, to: storage)
+                await self.cacheResolvedPackages(resolvedPackages, for: cacheKey, to: storage)
             }
         }
 
         /// Attempts to restore resolved packages from cache storages.
-        func restoreCacheIfPossible(
-            for originHash: String,
-        ) async -> RestoreResult {
+        func restoreCacheIfPossible<Restored: Sendable>(
+            for cacheKey: String,
+            validating validate: @Sendable ([ResolvedPackage]) -> Restored?
+        ) async -> RestoreResult<Restored> {
             let storages = cachePolicies.storages(for: .consumer, packageLocator: packageLocator, fileSystem: fileSystem)
             guard !storages.isEmpty else {
                 return .noCache
@@ -50,24 +72,34 @@ extension PackageResolver {
             )
 
             var errors: [any Error] = []
+            var rejectedStorageIndices: Set<Int> = []
 
-            for (index, storage) in storages.enumerated() {
+            for (index, entry) in storages.enumerated() {
+                let storage = entry.storage
                 let storageName = storage.displayName
                 let logSuffix = "[\(index)] \(storageName)"
 
                 do {
-                    let result = try await restoreCacheIfPossible(for: originHash, storage: storage)
-                    if !result.isEmpty {
-                        logger.info(
-                            "✅ Restored resolved packages from cache storage: \(logSuffix)",
-                            metadata: .color(.green)
-                        )
-                        // Found a cache. Share it to any storages that were missing it.
-                        let storagesNeedingShare = storages.filter { !areStoragesEqual($0, storage) }
-                        await shareResolvedPackages(result, for: originHash, to: storagesNeedingShare)
-
-                        return .restored(result)
+                    guard try await storage.existsValidCache(for: cacheKey) else {
+                        logger.info("ℹ️ Cache not found for resolved packages (\(cacheKey)) from cache storage.", metadata: .color(.green))
+                        continue
                     }
+
+                    let packages = try await storage.fetchResolvedPackages(for: cacheKey)
+                    guard !packages.isEmpty, let restored = validate(packages) else {
+                        rejectedStorageIndices.insert(index)
+                        continue
+                    }
+
+                    logger.info(
+                        "✅ Restored resolved packages from cache storage: \(logSuffix)",
+                        metadata: .color(.green)
+                    )
+                    await shareResolvedPackages(
+                        packages, for: cacheKey, to: storages,
+                        excluding: index, replacing: rejectedStorageIndices
+                    )
+                    return .restored(restored)
                 } catch {
                     logger.warning(
                         "⚠️ Restoring resolved packages from cache storage: \(logSuffix) failed",
@@ -87,45 +119,40 @@ extension PackageResolver {
             }
         }
 
-        /// Shares resolved packages to storages that don't have them cached yet.
+        /// Shares resolved packages to writable storages with missing or rejected caches.
         private func shareResolvedPackages(
             _ resolvedPackages: [ResolvedPackage],
-            for originHash: String,
-            to storages: [any ResolvedPackagesCacheStorage]
+            for cacheKey: String,
+            to storages: [(storage: any ResolvedPackagesCacheStorage, isProducer: Bool)],
+            excluding sourceIndex: Int,
+            replacing rejectedStorageIndices: Set<Int>
         ) async {
-            do {
-                try await storages.asyncForEach(numberOfConcurrentTasks: Self.defaultParallelNumber) { storage in
-                    if try await !storage.existsValidCache(for: originHash) {
-                        logger.info("🔄 Sharing resolved packages to \(storage.displayName)")
-                        await self.cacheResolvedPackages(resolvedPackages, for: originHash, to: storage)
+            let source = storages[sourceIndex].storage
+            await storages.enumerated().asyncForEach(numberOfConcurrentTasks: Self.defaultParallelNumber) { index, entry in
+                let storage = entry.storage
+                guard entry.isProducer, index != sourceIndex, !areStoragesEqual(storage, source) else { return }
+                do {
+                    if !rejectedStorageIndices.contains(index), try await storage.existsValidCache(for: cacheKey) {
+                        return
                     }
+                    logger.info("🔄 Sharing resolved packages to \(storage.displayName)")
+                    await self.cacheResolvedPackages(resolvedPackages, for: cacheKey, to: storage)
+                } catch {
+                    logger.warning("⚠️ Failed to share resolved packages to \(storage.displayName): \(error)", metadata: .color(.yellow))
                 }
-            } catch {
-                logger.warning("⚠️ Failed to share resolved packages to cache storages: \(error)", metadata: .color(.yellow))
             }
-        }
-
-        /// Attempts to restore resolved packages from a specific cache storage.
-        private func restoreCacheIfPossible(for originHash: String, storage: some ResolvedPackagesCacheStorage) async throws -> [ResolvedPackage] {
-            guard try await storage.existsValidCache(for: originHash) else {
-                logger.info("ℹ️ Cache not found for resolved packages (\(originHash)) from cache storage.", metadata: .color(.green))
-                return []
-            }
-
-            let restoredPackages = try await storage.fetchResolvedPackages(for: originHash)
-            return restoredPackages
         }
 
         /// Stores resolved packages to a specific cache storage.
         private func cacheResolvedPackages(
             _ resolvedPackages: [ResolvedPackage],
-            for originHash: String,
+            for cacheKey: String,
             to storage: some ResolvedPackagesCacheStorage
         ) async {
             do {
-                try await storage.cacheResolvedPackages(resolvedPackages, for: originHash)
+                try await storage.cacheResolvedPackages(resolvedPackages, for: cacheKey)
             } catch {
-                logger.warning("⚠️ Can't create resolved package caches for \(originHash) to cache storage: \(storage.displayName)")
+                logger.warning("⚠️ Can't create resolved package caches for \(cacheKey) to cache storage: \(storage.displayName)")
                 logger.error(error)
             }
         }
@@ -137,8 +164,8 @@ extension PackageResolver {
                 return lhsLocal == rhsLocal
             }
 
-            // For reference types (actors, classes), use ObjectIdentifier comparison
-            return ObjectIdentifier(lhs as AnyObject) == ObjectIdentifier(rhs as AnyObject)
+            // Reference comparison keeps both bridged objects alive.
+            return (lhs as AnyObject) === (rhs as AnyObject)
         }
 
         struct CombinedErrors: LocalizedError {
@@ -153,9 +180,9 @@ extension PackageResolver {
             }
         }
 
-        enum RestoreResult {
+        enum RestoreResult<Restored: Sendable>: Sendable {
             case noCache
-            case restored([ResolvedPackage])
+            case restored(Restored)
             case failed(LocalizedError?)
         }
     }
@@ -167,10 +194,11 @@ extension [Runner.Options.ResolvedPackagesCachePolicy] {
         for actor: Runner.Options.CacheActorKind,
         packageLocator: some PackageLocator,
         fileSystem: some FileSystem
-    ) -> [any ResolvedPackagesCacheStorage] {
+    ) -> [(storage: any ResolvedPackagesCacheStorage, isProducer: Bool)] {
         reduce(into: []) { result, cachePolicy in
             if cachePolicy.actors.contains(actor) {
-                result.append(cachePolicy.storage.buildStorage(packageLocator: packageLocator, fileSystem: fileSystem))
+                let storage = cachePolicy.buildStorage(packageLocator: packageLocator, fileSystem: fileSystem)
+                result.append((storage, cachePolicy.actors.contains(.producer)))
             }
         }
     }
