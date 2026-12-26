@@ -3,18 +3,18 @@ import Foundation
 import Testing
 @testable import ScipioKitCore
 
-struct ResolvedPackagesCacheCoderTests {
+struct ResolvedPackagesCodingTests {
     @Test("A deeply shared graph round-trips without duplicating its modules")
     func roundTrip() throws {
         // Encoding this graph directly would write about 2^40 modules.
         let original = [try ResolvedGraphFixtures.diamondChainPackage(depth: 40)]
 
-        let data = try ResolvedPackagesCacheCoder.encode(original)
-        let restored = try ResolvedPackagesCacheCoder.decode(data)
+        let data = try ResolvedPackagesEncoder().encode(original)
+        let restored = try ResolvedPackagesDecoder().decode(data)
 
         #expect(data.count < 1_000_000)
         #expect(restored == original)
-        #expect(try ResolvedPackagesCacheCoder.encode(restored) == data)
+        #expect(try ResolvedPackagesEncoder().encode(restored) == data)
     }
 
     @Test("Unsupported data is rejected", arguments: [
@@ -24,7 +24,7 @@ struct ResolvedPackagesCacheCoderTests {
     ])
     func rejectsUnsupportedData(json: String) {
         #expect(throws: (any Error).self) {
-            try ResolvedPackagesCacheCoder.decode(Data(json.utf8))
+            try ResolvedPackagesDecoder().decode(Data(json.utf8))
         }
     }
 }

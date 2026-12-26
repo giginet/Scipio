@@ -53,7 +53,7 @@ extension PackageResolver {
         private func loadRestorablePackages(from cacheFileURL: URL) throws -> [ResolvedPackage]? {
             let data = try fileSystem.readFileContents(cacheFileURL)
             do {
-                return try ResolvedPackagesCacheCoder.decode(data)
+                return try ResolvedPackagesDecoder().decode(data)
             } catch {
                 let cacheFilePath = cacheFileURL.path(percentEncoded: false)
                 logger.warning(
@@ -74,7 +74,7 @@ extension PackageResolver {
 
         func cacheResolvedPackages(_ resolvedPackages: [ResolvedPackage], for originHash: String) async throws {
             let cacheFileURL = try resolveCacheFile(from: originHash)
-            let data = try ResolvedPackagesCacheCoder.encode(resolvedPackages)
+            let data = try ResolvedPackagesEncoder().encode(resolvedPackages)
             try fileSystem.writeFileContents(cacheFileURL, data: data)
         }
 
