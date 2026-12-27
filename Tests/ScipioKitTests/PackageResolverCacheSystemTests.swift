@@ -256,7 +256,7 @@ private struct SharedResolvedPackagesTrait: TestTrait, TestScoping {
             cachePolicies: [],
             fileSystem: LocalFileSystem.default
         )
-        let modulesGraph = try await packageResolver.resolve()
+        let modulesGraph = try await packageResolver.resolve().graph
 
         let context = TestContext(
             resolvedPackages: Array(modulesGraph.allPackages.values),

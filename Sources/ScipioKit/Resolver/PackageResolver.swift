@@ -14,7 +14,6 @@ actor PackageResolver {
     private var cachedDependencyManifests: [DependencyPackage: Manifest] = [:]
     private var cachedResolvedModules: [Target: AsyncCacheEntry<ResolvedModule>] = [:]
     private let numberOfConcurrentTasks: UInt = 8
-    private let jsonDecoder = JSONDecoder()
 
     private var dependencyPackagesByID: [DependencyPackage.ID: DependencyPackage] = [:]
     private var dependencyPackagesByName: [String: DependencyPackage] = [:]
@@ -27,18 +26,23 @@ actor PackageResolver {
     private let cacheSystem: PackageResolver.CacheSystem
     private let fileSystem: any FileSystem
     private let executor: any Executor
+    private let resolveExecutor: PackageResolveExecutor
+    private let skipsResolutionIfPossible: Bool
 
     init(
         packageLocator: some PackageLocator,
         rootManifest: Manifest,
         cachePolicies: [Runner.Options.ResolvedPackagesCachePolicy],
         fileSystem: some FileSystem,
-        executor: some Executor = ProcessExecutor(errorDecoder: StandardOutputDecoder())
+        executor: some Executor = ProcessExecutor(errorDecoder: StandardOutputDecoder()),
+        skipsResolutionIfPossible: Bool = false
     ) async {
         self.packageDirectory = packageLocator.packageDirectory
         self.rootManifest = rootManifest
         self.fileSystem = fileSystem
         self.executor = executor
+        self.resolveExecutor = PackageResolveExecutor(fileSystem: fileSystem, executor: executor)
+        self.skipsResolutionIfPossible = skipsResolutionIfPossible
         self.manifestLoader = ManifestLoader(executor: executor)
         self.cacheSystem = CacheSystem(
             fileSystem: fileSystem,
@@ -51,11 +55,19 @@ actor PackageResolver {
     }
 
     /// Start resolving modules and products from the root manifest.
-    /// - Returns: Graph containing all resolved packages and modules.
-    func resolve() async throws -> ModulesGraph {
+    /// - Returns: Graph containing all resolved packages and modules, and whether the packages are already resolved.
+    func resolve() async throws -> (graph: ModulesGraph, state: PackageResolutionState) {
+        if skipsResolutionIfPossible {
+            do {
+                return try await resolveFromCache()
+            } catch let rejection as ResolutionSkipEvaluator.Rejection {
+                logger.info("ℹ️ Cannot skip resolving packages: \(rejection).")
+            }
+        }
+
         // Run `swift package resolve` and read Package.resolved`
-        let packageResolved = try await PackageResolveExecutor(fileSystem: fileSystem, executor: executor).execute(packageDirectory: packageDirectory)
-        self.pins = Dictionary(uniqueKeysWithValues: packageResolved?.pins.map { ($0.id, $0) } ?? [])
+        let packageResolved = try await resolveExecutor.execute(packageDirectory: packageDirectory)
+        setPins(packageResolved?.pins ?? [])
 
         // Try to restore resolved packages from cache
         async let restoreTask = restoreCache(for: packageResolved?.originHash)
@@ -82,11 +94,12 @@ actor PackageResolver {
             await cacheSystem.cacheResolvedPackages(Array(allPackages.values), for: originHash)
         }
 
-        return ModulesGraph(
+        let graph = ModulesGraph(
             rootPackage: rootPackage,
             allPackages: allPackages,
             allModules: allModules
         )
+        return (graph, .completed)
     }
 
     private func restoreCache(for originHash: String?) async -> (
@@ -118,6 +131,12 @@ actor PackageResolver {
 
         guard packages.allSatisfy({ $0.pinState == pins[$0.id.packageIdentity]?.state }) else {
             logger.info("Discarding resolved packages whose pins no longer match Package.resolved.")
+            return nil
+        }
+
+        // Discard the cache so that this run replaces it with one usable for skipping.
+        if skipsResolutionIfPossible, !packages.contains(where: { $0.manifest == rootManifest }) {
+            logger.info("Discarding resolved packages written for a different root manifest or location.")
             return nil
         }
 
@@ -476,6 +495,36 @@ actor PackageResolver {
 }
 
 extension PackageResolver {
+    private func setPins(_ pins: [Pin]) {
+        self.pins = Dictionary(uniqueKeysWithValues: pins.map { ($0.id, $0) })
+    }
+
+    /// Builds the graph only from Package.resolved and the resolved packages cache.
+    private func resolveFromCache() async throws -> (graph: ModulesGraph, state: PackageResolutionState) {
+        let evaluator = ResolutionSkipEvaluator(
+            packageDirectory: packageDirectory,
+            rootManifest: rootManifest,
+            resolveExecutor: resolveExecutor
+        )
+        let packageResolved = try evaluator.loadPackageResolved()
+        // `restoreCache` validates the restored packages against these pins.
+        setPins(packageResolved.pins)
+        guard let (allPackages, allModules) = await restoreCache(for: packageResolved.originHash) else {
+            throw ResolutionSkipEvaluator.Rejection.snapshotUnavailable
+        }
+        let rootPackage = try evaluator.findRootPackage(in: allPackages.values)
+        try evaluator.rejectUnsupportedDependencies(of: rootPackage, in: allPackages.values)
+
+        logger.info("⏭️ Skip resolving packages because the resolved packages cache is up to date.", metadata: .color(.green))
+        let deferredResolution = DeferredPackageResolution(
+            packageDirectory: packageDirectory,
+            expectedPins: packageResolved.pins,
+            resolveExecutor: resolveExecutor
+        )
+        let graph = ModulesGraph(rootPackage: rootPackage, allPackages: allPackages, allModules: allModules)
+        return (graph, .deferred(deferredResolution))
+    }
+
     /// Caches ongoing or finished async work to avoid doing the same work twice.
     enum AsyncCacheEntry<T> {
         case inProgress(Task<T, Error>)

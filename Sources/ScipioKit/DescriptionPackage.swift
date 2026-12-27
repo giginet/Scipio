@@ -9,6 +9,8 @@ struct DescriptionPackage: PackageLocator, Sendable {
     let manifest: PackageManifestKit.Manifest
     let jsonDecoder = JSONDecoder()
 
+    private let resolutionState: PackageResolutionState
+
     enum Error: LocalizedError {
         case packageNotDefined
         case cycleDetected
@@ -40,11 +42,14 @@ struct DescriptionPackage: PackageLocator, Sendable {
     /// Then, use package versions only from existing Package.resolved.
     ///   If it is `true`, Package.resolved never be updated.
     ///   Instead, the resolving will fail if the Package.resolved is mis-matched with the workspace.
+    /// - Parameter skipsResolutionIfPossible: Whether to use the resolved packages cache without running `swift package resolve`.
+    ///   It has an effect only in the prepare mode.
     init(
         packageDirectory: URL,
         mode: Runner.Mode,
         resolvedPackagesCachePolicies: [Runner.Options.ResolvedPackagesCachePolicy],
         onlyUseVersionsFromResolvedFile: Bool,
+        skipsResolutionIfPossible: Bool = false,
         executor: some Executor = ProcessExecutor(errorDecoder: StandardOutputDecoder())
     ) async throws {
         self.packageDirectory = packageDirectory
@@ -52,12 +57,25 @@ struct DescriptionPackage: PackageLocator, Sendable {
 
         self.manifest = try await ScipioKit.ManifestLoader(executor: executor).loadManifest(for: packageDirectory)
 
-        self.graph = try await PackageResolver(
+        let resolver = await PackageResolver(
             packageLocator: PackageLocation(packageDirectory: packageDirectory),
             rootManifest: self.manifest,
             cachePolicies: resolvedPackagesCachePolicies,
-            fileSystem: LocalFileSystem.default
-        ).resolve()
+            fileSystem: LocalFileSystem.default,
+            executor: executor,
+            skipsResolutionIfPossible: skipsResolutionIfPossible && mode == .prepareDependencies
+        )
+        (self.graph, self.resolutionState) = try await resolver.resolve()
+    }
+
+    /// Call this before accessing the checkouts or binary artifacts of dependencies.
+    func ensureResolved() async throws {
+        switch resolutionState {
+        case .completed:
+            break
+        case .deferred(let resolution):
+            try await resolution.ensureResolved()
+        }
     }
 
     private struct PackageLocation: PackageLocator {
