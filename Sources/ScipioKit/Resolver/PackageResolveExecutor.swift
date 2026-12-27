@@ -24,6 +24,11 @@ extension PackageResolver {
 
             try await executor.execute(commands)
 
+            return try loadPackageResolved(packageDirectory: packageDirectory)
+        }
+
+        /// Reads the current Package.resolved without resolving. Returns `nil` if it does not exist.
+        func loadPackageResolved(packageDirectory: URL) throws -> PackageResolved? {
             let packageResolvedPath = packageDirectory.appending(component: "Package.resolved")
 
             guard fileSystem.exists(packageResolvedPath) else {

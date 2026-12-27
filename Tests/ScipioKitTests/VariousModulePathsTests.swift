@@ -34,7 +34,7 @@ struct VariousModulePathsTests {
             cachePolicies: [],
             fileSystem: fileSystem
         )
-        let modulesGraph = try await resolver.resolve()
+        let modulesGraph = try await resolver.resolve().graph
 
         modulesGraph.allModules.forEach { module in
             #expect(module.name == packageURL.lastPathComponent)

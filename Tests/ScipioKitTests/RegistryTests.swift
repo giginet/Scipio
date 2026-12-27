@@ -24,7 +24,7 @@ struct RegistryTests {
         )
 
         // Resolve the registry package from SwiftPM output.
-        let graph = try await resolver.resolve()
+        let graph = try await resolver.resolve().graph
         let package = try #require(graph.allPackages.values.first { $0.id.packageIdentity == identity })
         let module = try #require(package.targets.first { $0.name == targetName })
         #expect(package.resolvedPackageKind == .registry(identity))

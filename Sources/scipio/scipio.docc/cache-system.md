@@ -122,3 +122,33 @@ Use remote cache storage to share build artifacts among developers. Remote and c
 You can't use this cache policy with CLI. It's necessary to implement a build script to use a remote disk cache. 
 
 See detail in <doc:build-pipeline>
+
+## Skip Resolving Packages (Experimental)
+
+Scipio runs `swift package resolve` at the start of every run, for two purposes: to get the package graph, which is needed to calculate cache keys, and to download the source code needed to build artifacts that are not cached.
+
+If all artifacts are cached, nothing is built, so the downloaded source code is never used. This wastes time, especially on a clean environment such as CI.
+
+With `--experimental-skip-resolve`, Scipio reads the package graph from the resolved packages cache and restores artifacts without running `swift package resolve`. If an artifact is not cached, Scipio resolves packages at that point and builds only the missing artifacts.
+
+```bash
+$ scipio prepare MyDependencies \
+    --framework-cache-policy local \
+    --resolved-packages-cache-policy local \
+    --experimental-skip-resolve
+```
+
+The option requires a resolved packages cache policy other than `disabled`. In a build script, set `experimentalSkipResolve` of `Runner.Options` to `true`.
+
+### When Resolving Is Not Skipped
+
+Scipio resolves packages at the start as usual, and logs the reason, in the following cases:
+
+- There is no valid cache, such as on the first run or after the dependencies or the path of the root package change.
+- `Package.resolved` has no `originHash`, which Scipio uses to find the cache. It requires `swift-tools-version` 6.0 or later.
+- The graph contains a local package. Its contents can change without a change in the root package.
+- The graph contains a registry package. Its cache key needs a file in the downloaded package.
+
+### Limitation
+
+Scipio cannot detect changes in a dependency's manifest that depend on the environment, such as the toolchain version. In such a case, remove the resolved packages cache.

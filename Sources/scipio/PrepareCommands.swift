@@ -37,8 +37,23 @@ extension Scipio {
                 completion: .list(CachePolicy.allCases.map(\.rawValue)))
         var resolvedPackagesCachePolicy: CachePolicy = .disabled
 
+        @Flag(name: .customLong("experimental-skip-resolve"),
+              help: """
+                    [EXPERIMENTAL] Skip resolving packages while the resolved packages cache is up to date.
+                    Packages are resolved only if some artifacts are not cached. Requires --resolved-packages-cache-policy.
+                    """)
+        var experimentalSkipResolve = false
+
         @OptionGroup var buildOptions: BuildOptionGroup
         @OptionGroup var globalOptions: GlobalOptionGroup
+
+        func validate() throws {
+            if experimentalSkipResolve && resolvedPackagesCachePolicy == .disabled {
+                throw ValidationError(
+                    "--experimental-skip-resolve requires --resolved-packages-cache-policy to be project or local."
+                )
+            }
+        }
 
         mutating func run() async throws {
             let logLevel: Logger.Level = globalOptions.verbose ? .trace : .info
@@ -72,7 +87,8 @@ extension Scipio {
             let runner = Runner(
                 commandType: .prepare(
                     frameworkCachePolicies: frameworkCachePolicies,
-                    resolvedPackagesCachePolicies: resolvedPackagesCachePolicies
+                    resolvedPackagesCachePolicies: resolvedPackagesCachePolicies,
+                    experimentalSkipResolve: experimentalSkipResolve
                 ),
                 buildOptions: buildOptions,
                 globalOptions: globalOptions

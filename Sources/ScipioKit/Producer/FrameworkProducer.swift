@@ -342,6 +342,7 @@ struct FrameworkProducer {
         _ target: CacheSystem.CacheTarget,
         pifInputCache: PIFBuildInputCache
     ) async throws -> Set<CacheSystem.CacheTarget> {
+        try await descriptionPackage.ensureResolved()
         let product = target.buildProduct
         let buildOptions = target.buildOptions
 

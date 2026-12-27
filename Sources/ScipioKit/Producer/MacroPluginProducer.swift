@@ -301,6 +301,7 @@ struct MacroPluginProducer {
     }
 
     private func build(_ module: ResolvedModule, into directory: URL) async throws {
+        try await package.ensureResolved()
         let common = [
             "/usr/bin/xcrun", "swift", "build", "--build-system", "native",
             "--package-path", package.packageDirectory.path(percentEncoded: false),

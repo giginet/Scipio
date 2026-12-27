@@ -60,7 +60,8 @@ public struct Runner {
                 packageDirectory: packageDirectory,
                 mode: mode,
                 resolvedPackagesCachePolicies: options.resolvedPackagesCachePolicies,
-                onlyUseVersionsFromResolvedFile: options.shouldOnlyUseVersionsFromResolvedFile
+                onlyUseVersionsFromResolvedFile: options.shouldOnlyUseVersionsFromResolvedFile,
+                skipsResolutionIfPossible: options.experimentalSkipResolve
             )
         } catch {
             throw Error.invalidPackage(packageDirectory, error)
@@ -327,6 +328,9 @@ extension Runner {
         public var overwrite: Bool
         public var verbose: Bool
         public var requireMacroArtifactStorage: Bool
+        /// Experimental: whether to skip `swift package resolve` while the resolved packages cache is up to date.
+        /// Packages are resolved later only if some artifacts are not cached. It has an effect only in the prepare mode.
+        public var experimentalSkipResolve: Bool
 
         @available(*, deprecated, message: "Use `frameworkCachePolicies` instead.")
         public var cachePolicies: [FrameworkCachePolicy] {
@@ -341,7 +345,8 @@ extension Runner {
             resolvedPackagesCachePolicies: [ResolvedPackagesCachePolicy] = [.project],
             overwrite: Bool = false,
             verbose: Bool = false,
-            requireMacroArtifactStorage: Bool = false
+            requireMacroArtifactStorage: Bool = false,
+            experimentalSkipResolve: Bool = false
         ) {
             self.buildOptionsContainer = BuildOptionsContainer(
                 baseBuildOptions: baseBuildOptions,
@@ -353,6 +358,7 @@ extension Runner {
             self.overwrite = overwrite
             self.verbose = verbose
             self.requireMacroArtifactStorage = requireMacroArtifactStorage
+            self.experimentalSkipResolve = experimentalSkipResolve
         }
 
         // swiftlint:disable line_length
