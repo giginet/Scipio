@@ -11,7 +11,7 @@ struct DwarfExtractor<E: Executor> {
     typealias Arch = String
 
     func dwarfPath(for target: ResolvedModule, dSYMPath: URL) -> URL {
-        dSYMPath.appending(components: "Contents", "Resources", "DWARF", target.name)
+        dSYMPath.appending(components: "Contents", "Resources", "DWARF", target.c99name)
     }
 
     func dump(dwarfPath: URL) async throws -> [Arch: UUID] {

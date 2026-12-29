@@ -53,6 +53,6 @@ extension DescriptionPackage {
         target: ResolvedModule
     ) -> URL {
         productsDirectory(buildConfiguration: buildConfiguration, sdk: sdk)
-            .appending(component: "\(target.name).framework.dSYM")
+            .appending(component: "\(target.c99name).framework.dSYM")
     }
 }
