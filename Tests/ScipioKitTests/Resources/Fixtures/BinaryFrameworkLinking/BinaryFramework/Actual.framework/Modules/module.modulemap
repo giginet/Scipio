@@ -1,0 +1,4 @@
+framework module Actual {
+    umbrella header "Actual.h"
+    export *
+}
