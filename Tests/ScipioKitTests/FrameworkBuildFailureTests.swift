@@ -35,6 +35,32 @@ struct FrameworkBuildFailureTests {
         }
     }
 
+    @Test("Headers that only include another header with the same name don't collide with it", .temporaryDirectory)
+    func forwardingHeaders() async throws {
+        let package = fixturePath.appending(component: "ClangPackageWithForwardingHeaders")
+        let output = TemporaryDirectory.url.appending(component: "output")
+
+        let runner = makeRunner(frameworkType: .dynamic)
+        try await runner.run(packageDirectory: package, frameworkOutputDir: .custom(output))
+
+        let framework = output.appending(components: "some_lib.xcframework", "ios-arm64", "some_lib.framework")
+        for header in ["a.h", "b.h"] {
+            #expect(
+                try fileSystem.readFileContents(framework.appending(components: "Headers", header))
+                    == fileSystem.readFileContents(package.appending(component: header))
+            )
+        }
+        #expect(fileSystem.exists(framework.appending(component: "Info.plist")))
+        let moduleMap = try fileSystem.readFileContents(framework.appending(components: "Modules", "module.modulemap"))
+        #expect(String(decoding: moduleMap, as: UTF8.self) == """
+        framework module some_lib {
+            header "a.h"
+            header "b.h"
+            export *
+        }
+        """)
+    }
+
     @Test(.temporaryDirectory)
     func existingOutputSurvivesAssemblyFailure() async throws {
         let package = fixturePath.appending(component: "HeaderCollision")

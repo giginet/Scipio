@@ -198,7 +198,7 @@ struct FrameworkComponentsCollector {
 
     /// Collects public headers of clangTarget
     private func collectPublicHeaders() throws -> Set<URL>? {
-        guard case let .clang(_, publicHeaders) = buildProduct.target.resolvedModuleType else {
+        guard case let .clang(includeDir, publicHeaders) = buildProduct.target.resolvedModuleType else {
             return nil
         }
 
@@ -221,6 +221,33 @@ struct FrameworkComponentsCollector {
                 }
             }
 
-        return Set(notSymlinks + notDuplicatedSymlinks)
+        let headers = Set(notSymlinks + notDuplicatedSymlinks)
+        guard !buildOptions.keepPublicHeadersStructure else {
+            return headers
+        }
+        return try headers.filter { header in
+            try !isForwardingHeader(header, to: headers, includeDir: includeDir)
+        }
+    }
+
+    /// Whether a header has nothing but an include of another public header with the same name.
+    ///
+    /// Some packages have `include/foo.h` that only includes `include/Module/foo.h`. Both would be flattened to `Headers/foo.h`,
+    /// so the forwarding one has to be omitted. Headers with any other contents still raise a duplication error.
+    private func isForwardingHeader(_ header: URL, to publicHeaders: Set<URL>, includeDir: URL) throws -> Bool {
+        let contents = String(decoding: try fileSystem.readFileContents(header), as: UTF8.self)
+        guard let match = contents.wholeMatch(of: /\s*#\s*(?:include|import)\s*["<](?<path>[^">]+)[">]\s*/) else {
+            return false
+        }
+
+        let includedHeader = [header.deletingLastPathComponent(), includeDir]
+            .map { $0.appending(path: String(match.output.path)).resolvingSymlinksInPath() }
+            .first { fileSystem.exists($0) }
+
+        return publicHeaders.contains { publicHeader in
+            publicHeader != header
+                && publicHeader.lastPathComponent == header.lastPathComponent
+                && publicHeader.resolvingSymlinksInPath().path == includedHeader?.path
+        }
     }
 }
