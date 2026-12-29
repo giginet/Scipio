@@ -96,7 +96,7 @@ struct FrameworkModuleMapGenerator {
                 return ([
                     "framework module \(context.resolvedTarget.c99name) {",
                 ]
-                + Array(declarations).sorted()
+                + Set(declarations).sorted()
                 + ["    export *"]
                 + generateLinkSection(context: context)
                 + ["}"])
